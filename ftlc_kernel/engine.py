@@ -7,6 +7,7 @@ import codecs, hashlib, json, os, re, select, shutil, signal, socket, subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
+from . import plot
 from .complete import NOT_MEMBERS, STD, place, receiver
 from .split import Incomplete, Item, idents, split
 
@@ -98,6 +99,7 @@ class Session:
         self.forgotten: dict[str, str] = {}
         self.kept_code: list[Entry] = []   # statements and initializers that live values may still call into
         self.stale_classes: list[str] = []
+        self.plots: dict[str, list[plot.Plot]] = {}    # the last plots of each notebook cell
         self.numbers.unlink(missing_ok=True)
         ours, theirs = socket.socketpair()
         self.out_r, out_w = os.pipe()
@@ -192,6 +194,11 @@ class Session:
     def _program(self, old: list[Entry], body: list[Entry], new: set, kept: list[Entry] = ()):
         """The C++ for one cell, and a map from its lines to cell lines (FTLC's fix-its give physical lines)."""
         lines, where = ['#include "prelude.hpp"'], {}
+        every = [*old, *body, *kept]
+        if any("plot" in e.item.ids for e in every):
+            lines.append('#include "plot.hpp"')
+            # Plain `plot` works too, unless the session has something of that name.
+            if not any("plot" in e.item.var.get("names", [e.item.name]) for e in every): lines.append("using jup::plot;")
 
         # FTLC names a lambda after the tokens of the declaration around it and the file name where that declaration
         # starts. So generated lines always say "session", and code compiled again later keeps its names. Their line
@@ -294,14 +301,25 @@ class Session:
         except BlockingIOError: pass
 
     def execute(self, code: str, on_output: Callable[[str, str], None] = lambda s, t: None,
-                on_display: Callable[[str, bytes], None] = lambda m, d: None, cell_id: str = "", keep: bool = True) -> Result:
-        """Run one cell. SIGINT stops it, when called on the main thread; interrupt() does from anywhere."""
+                on_display: Callable[[str, bytes], None] = lambda m, d: None, cell_id: str = "", keep: bool = True,
+                on_plot: Callable[[plot.Plot], None] | None = None) -> Result:
+        """Run one cell. SIGINT stops it, when called on the main thread; interrupt() does from anywhere.
+        A plot goes to on_plot, or as SVG to on_display."""
         main = threading.current_thread() is threading.main_thread()
         self.interrupted = False
         try: os.read(self.wake_r, 4096)
         except BlockingIOError: pass
-        before = signal.signal(signal.SIGINT, self.interrupt) if main else None
-        try: return self._execute(code, on_output, on_display, cell_id, keep)
+        before, drawn = signal.signal(signal.SIGINT, self.interrupt) if main else None, 0
+
+        def show(mime, data):
+            nonlocal drawn
+            if not mime.startswith(plot.MIME): return on_display(mime, data)
+            past = self.plots.setdefault(cell_id, []) if cell_id else []
+            p = plot.Plot(mime, data, past[drawn] if drawn < len(past) else None)
+            past[drawn:drawn + 1] = [p]
+            drawn += 1
+            on_plot(p) if on_plot else on_display("image/svg+xml", p.svg().encode())
+        try: return self._execute(code, on_output, show, cell_id, keep)
         finally:
             if main: signal.signal(signal.SIGINT, before if before is not None else signal.default_int_handler)
 
@@ -400,8 +418,10 @@ class Session:
         self.kept_code = kept
         if not keep: return res
         if self.stable: self._warn_stale_classes(numbers, self.numbers.read_text(), body, res)
-        if self.stable and self._needs_code(self.numbers.read_text()[len(numbers):], body):
-            self.kept_code = kept + [e for e in body if e.item.kind in ("var", "bind", "stmt") or e.item.kind == "expr" and not re.fullmatch(r"[\w.:\s]+", e.item.text)]
+        if self.stable and self._needs_code(numbers, self.numbers.read_text(), body):
+            ours = not any("plot" in e.item.var.get("names", [e.item.name]) for e in [*old, *body])       # jup::plot keeps nothing of what it is given
+            self.kept_code = kept + [e for e in body if (e.item.kind in ("var", "bind", "stmt") or e.item.kind == "expr" and not re.fullmatch(r"[\w.:\s]+", e.item.text))
+                                     and not (ours and re.match(r"(jup\s*::\s*)?plot\s*\(", e.item.text))]
         for e in body:
             if e.item.kind in ("var", "bind"):
                 state = live[e.id] if e.id < len(live) else "0"
@@ -453,11 +473,12 @@ class Session:
                 self.stale_classes.append(key[0])
                 res.warnings.append(f"{res.cell}: '{key[0]}' changed and has virtual functions: old '{key[0]}' objects held through a base pointer cannot be used or deleted any more; run the cell that defines the variable holding them again")
 
-    def _needs_code(self, added: str, body: list[Entry]) -> bool:
+    def _needs_code(self, before: str, after: str, body: list[Entry]) -> bool:
         """Did this cell's statements create something callable that its declarations do not contain?"""
         named = {e.item.name for e in body} | {"main.statics", "__ftl_fflush_all"}
-        for line in added.splitlines():
-            if line.split(" ", 1)[1] in self.common: continue
+        known = set(before.splitlines())
+        for line in after.splitlines():
+            if line in known or line.split(" ", 1)[1] in self.common: continue
             kind, name = line.split(" ", 2)[1], line.split(" ", 3)[2:]
             name = " ".join(name)
             if kind == "callable": return True

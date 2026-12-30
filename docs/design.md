@@ -20,6 +20,7 @@ Starting a new binary instead of loading it would add about 100 ms per cell on m
 | `split.py` | Sorts a cell into includes, declarations, functions, variables, statements and a last expression to show. Reads tokens only; FTLC does all checking |
 | `engine.py` | The session: finds what a cell needs, generates its program, compiles it, runs it, keeps the result |
 | `prelude.hpp` | Included in each cell: variable slots, heap, display functions, type checks |
+| `plot.hpp`, `plot.py` | `plot`: the cell samples and sends numbers, Python draws the SVG |
 | `runner.c`, `runner_macos.h`, `runner_linux.h` | The live process and the loaders |
 | `complete.py` | Member completion: finds the expression before the cursor and where to ask about it |
 | `kernel.py` | Jupyter kernel |
@@ -47,6 +48,15 @@ Starting a new binary instead of loading it would add about 100 ms per cell on m
 - **Old programs stay mapped**, so pointers to literals and running threads stay valid.
 - **Rollback.** The runner forks before each cell. After a success the child is the session; after a crash or interrupt the parent
   goes on. `fork` copies only one thread, so a session with live threads runs without this protection.
+
+## Plots
+
+`plot` sends numbers, 1001 points for a function, and the kernel draws them. The cell stays small to compile: about 15 ms in all at `-O0`,
+23 ms at `-O1`. Of long data, the lowest and highest value of each of 1000 stretches are sent, so spikes stay visible.
+
+- `plot.hpp` is compiled only into programs that say `plot`. A `plot` of your own hides it; `jup::plot` always works.
+- The kernel keeps the last plots of each cell, and shows the curve from before the last change in grey.
+- The MCP server gives the range, the extremes and a few points in words in place of the picture.
 
 ## Completion
 

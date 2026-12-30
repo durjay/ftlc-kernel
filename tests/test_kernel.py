@@ -33,6 +33,11 @@ def test_execute(kc):
     assert kinds["execute_result"]["data"]["text/plain"] == "[1, 2]"
 
 
+def test_plot(kc):
+    data = dict(run(kc, "plot([](double x) { return x * x; }, 0, 3)")[1])["display_data"]["data"]
+    assert data["image/svg+xml"].startswith("<svg") and "highest y 9 at x = 3" in data["text/plain"]
+
+
 def test_error_is_structured(kc):
     r, m = run(kc, "v.push_bak(3);")
     assert r["status"] == "error" and r["ename"] == "CompileError"

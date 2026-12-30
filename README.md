@@ -15,6 +15,7 @@ With an ftlc that has `-fnumber-file`, every kind of value lives on between cell
 classes with virtual functions last one cell. Choose the compiler with `ftlc-kernel install --ftlc <path>` or the `FTLC` variable.
 
 - End a cell with an expression without `;` to see its value. `jup::html`, `jup::svg`, `jup::markdown`, `jup::json` and `jup::display(mime, data)` show rich output.
+- `plot(f, from, to)` draws a function, `plot(ys)` and `plot(xs, ys)` draw data. Change the cell and run it again to see the curve before in grey.
 - Tab after `.` or `->` lists members, also of local variables in the cell you are typing.
 - `%vars` lists live variables, `%flags -O3` sets compiler options, `%reset` starts over.
 - `<ftl/debug.h>`, `<string>`, `<vector>`, `<memory>` and `<iostream>` need no include.

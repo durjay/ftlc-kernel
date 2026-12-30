@@ -58,6 +58,13 @@ def test_images_and_long_output():
     with_client(t)
 
 
+def test_plot_in_words():
+    async def t(c):
+        text = await run(c, "plot([](double x) { return x * x; }, 0, 3)")
+        assert "highest y 9 at x = 3" in text and "<svg" not in text and len(text) < 600
+    with_client(t)
+
+
 def test_timeout_rolls_back():
     async def t(c):
         await run(c, "int n = 1;")

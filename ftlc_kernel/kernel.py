@@ -54,8 +54,11 @@ class FtlcKernel(Kernel):
             else: value = base64.b64encode(data).decode()
             self.send_response(self.iopub_socket, "display_data", dict(data={mime: value}, metadata={}))
 
+        def plot(p):
+            if not silent: self.send_response(self.iopub_socket, "display_data", dict(data={"image/svg+xml": p.svg(), "text/plain": p.text()}, metadata={}))
+
         s.count = self.execution_count - 1               # diagnostics name the cell as the notebook shows it
-        r = s.execute(code, (lambda n, t: None) if silent else self._text, display, cell_id or "")
+        r = s.execute(code, (lambda n, t: None) if silent else self._text, display, cell_id or "", on_plot=plot)
         cell = f"In[{self.execution_count}]"
         shown = [render(code, cell, d) for d in r.diagnostics]
         info = r.as_dict()

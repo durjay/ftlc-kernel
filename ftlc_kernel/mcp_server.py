@@ -109,7 +109,8 @@ class Server:
 
         Errors name the line in `code` and may come with a corrected version. If the code does not compile, crashes or exceeds
         timeout_seconds, nothing it did to the session's variables remains (files and network are not undone). After an uncaught
-        exception, what ran before it is kept. jup::display(mime, data) returns an image/png or other data."""
+        exception, what ran before it is kept. jup::display(mime, data) returns an image/png or other data; plot(f, from, to),
+        plot(ys) or plot(xs, ys) returns the range, the extremes and some points in words."""
         text, shown, r = {"stdout": Capped(), "stderr": Capped()}, [], None
 
         def display(mime, data):
@@ -117,7 +118,7 @@ class Server:
 
         def work(s):
             nonlocal r
-            r = s.execute(code, lambda name, t: text[name].add(t), display)
+            r = s.execute(code, lambda name, t: text[name].add(t), display, on_plot=lambda p: display("text/plain;plot", p.text().encode()))
         late = await self.use(work, max(0.1, min(timeout_seconds, 3600)))
         if late and r.status == "interrupted": r.error = dict(name="Timeout", message=f"stopped after {timeout_seconds:g} s; {r.error['message']}")
         parts, images = [report(code, r)], []
@@ -125,7 +126,7 @@ class Server:
             if data is None: parts.append(f"[{mime}: too large to return]")
             elif mime in IMAGES: images.append(ImageContent(type="image", data=base64.b64encode(data).decode(), mime_type=mime))
             elif mime.startswith(("text/", "image/svg")) or mime.endswith("json"):
-                parts.append(f"{'value' if mime == 'text/plain;result' else mime}:\n{capped(data.decode(errors='replace'))}")
+                parts.append(f"{dict([("text/plain;result", "value"), ("text/plain;plot", "plot")]).get(mime, mime)}:\n{capped(data.decode(errors='replace'))}")
             else: parts.append(f"[{mime}: {len(data)} bytes]")
         parts += [f"{name}:\n{t}" for name, t in text.items() if t.size]
         return CallToolResult(content=[TextContent(type="text", text="\n".join(parts)), *images], is_error=r.status != "ok")

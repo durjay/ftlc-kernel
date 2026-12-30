@@ -1,0 +1,81 @@
+import math, re
+import xml.etree.ElementTree as ET
+from array import array
+import pytest
+from ftlc_kernel.engine import Session
+from ftlc_kernel.plot import Plot, labels, ticks
+
+
+@pytest.fixture
+def run():
+    s = Session()
+
+    def go(code, cell_id="", status="ok"):
+        got = []
+        r = s.execute(code, cell_id=cell_id, on_plot=got.append)
+        assert r.status == status, (r.status, r.error, r.diagnostics)
+        for p in got: ET.fromstring(p.svg())
+        return got if len(got) != 1 else got[0]
+    go.session = s
+    yield go
+    s.close()
+
+
+def of(points, kind="data", before=None):
+    return Plot(f"application/x-jup-plot;{kind};{len(points)}", array("d", [v for p in points for v in p]).tobytes(), before)
+
+
+def test_curves(run):
+    p = run("plot([](double x) { return sin(x * 5.9) * exp(-x / 3); })")
+    assert p.count == 1001 and p.points[0] == (0, 0) and p.points[-1][0] == 10
+    assert p.points[100][1] == pytest.approx(math.sin(5.9) * math.exp(-1 / 3))
+    assert run("plot(sin, 0, 1)").points[-1] == (1, math.sin(1))
+    assert run("plot([](double x) { return std::sqrt(x); }, -5, 5)")._x() == (-5, 5)
+    assert len(run("void wave(int k) { plot([=](double x) { return x * k; }); }\nwave(1); wave(2);")) == 2
+    assert run("wave(3)").points[-1] == (10, 30)              # from a later cell
+
+
+def test_data(run):
+    assert run("std::vector<int> v{3, 1, 4}; plot(v);").points == [(0, 3), (1, 1), (2, 4)]
+    assert run("float a[] = {1, 2}; plot(a, v | std::views::take(2))".replace("float", "#include <ranges>\nfloat")).points == [(1, 3), (2, 1)]
+    run("plot(a, v)", status="runtime_error")
+    run("plot(std::vector<std::string>{})", status="compile_error")
+    assert not run("plot(std::vector<double>{})").good
+    p = run("std::vector<double> big(1000000); big[500000] = 7; big[3] = -7; plot(big)")
+    assert p.count == 1000000 and len(p.points) == 2000 and (500000, 7) in p.points and (3, -7) in p.points
+
+
+def test_plots_do_not_pile_up(run):
+    for k in range(4): run(f"plot(sin, 0, {k + 1}); plot([](double x) {{ return x * {k}; }});")
+    assert not run.session.kept_code
+
+
+def test_a_name_of_the_session_wins(run):
+    run("int plot = 4; plot += 1;")
+    assert run("jup::plot(std::vector{plot})").points == [(0, 5)]
+
+
+def test_the_curve_before(run):
+    a = run("plot([](double x) { return x; })", "c")
+    b = run("plot([](double x) { return x * 2; })", "c")
+    assert a.before is None and b.before is a and ">before<" in b.svg()
+    assert run("plot([](double x) { return x * 2; })", "c").before is a       # nothing changed
+    assert run("plot([](double x) { return x * 2; }, 0, 5)", "c").before is None
+    assert run("plot([](double x) { return x; }, 0, 5)", "other").before is None
+    run.session.reset()
+    assert run("plot([](double x) { return x; }, 0, 5)", "c").before is None
+
+
+def test_axes():
+    assert labels(ticks(-0.8, 1.02, 5)) == ["-0.5", "0", "0.5", "1.0"]
+    assert labels(ticks(0, 1e9, 2)) == ["0", "5.0e8", "1.0e9"]
+    assert ticks(0, 2, 10, whole=True) == [0, 1, 2]
+
+
+@pytest.mark.parametrize("points", [[], [(0, 0)], [(5, 7)], [(0, math.nan)], [(0, 1), (1, math.inf), (2, 1)], [(0, 1e308), (1, -1e308)], [(0, 7e307), (1, -7e307)],
+                                    [(0, 5e-324), (1, 0)], [(1e15, 1), (1e15 + 1, 1 + 1e-15)], [(3, 1), (1, 2), (2, 0)]])
+@pytest.mark.parametrize("kind", ["data", "curve", "list"])
+def test_odd_values(points, kind):
+    p = of(points, kind)
+    ET.fromstring(p.svg())
+    assert not re.search(r'="[^"]*\b(nan|inf)\b', p.svg()) and p.text()
