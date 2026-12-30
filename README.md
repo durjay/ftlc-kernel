@@ -20,6 +20,9 @@ classes with virtual functions last one cell. Choose the compiler with `ftlc-ker
 - `auto n = slider("Each month", 0, 2000);` gives a slider in JupyterLab, and `stat("Total", n * 12)` a number in large type.
 - Right-click a number in a cell that shows something to run the cell for a whole range of values; click a curve to take its value.
 - Drag the number of a `stat` to find the input that gives it: the slider of the cell moves, or else a number like `double angle = 45;`.
+- **Replay**, next to Live in the toolbar, goes through the selected cell step by step: values beside each line, and the history of each variable below.
+  The arrow keys step, a click on a history goes there, and `n > 1000` in the search field finds the step where that happens. If the cell crashed,
+  it starts at the last step before. Works for C++ and Python.
 - **Live**, a button in the toolbar of the notebook, runs cells while you type, and the cells that use what they define. There is no run button to
   press, so leave it off for cells that delete files or send something.
 - In JupyterLab, drag a number in a cell that shows a plot, and the plot follows. With Alt, this works in every cell. Escape undoes it.
@@ -59,7 +62,8 @@ uv pip install -e '.[mcp]'
 claude mcp add ftlc -- "$PWD/.venv/bin/ftlc-kernel" mcp     # or this command in any other MCP client
 ```
 
-Besides running code, it can try many values of a number at once (`try_values`) and find the one that gives a wanted result (`find_value`).
+Besides running code, it can try many values of a number at once (`try_values`) and find the one that gives a wanted result (`find_value`),
+and list every change of every variable, up to a crash (`replay`).
 
 `ftlc-kernel agent` does the same for programs: `{"code": "..."}`, `{"op": "vars"}` or `{"op": "reset"}`, one per line, with answers in JSON.
 

@@ -1,6 +1,6 @@
 """Cells in Python, for worker.py: a namespace of their own that lasts, the value of the last expression, plots and data frames."""
 from __future__ import annotations
-import ast, asyncio, builtins, dataclasses, datetime, inspect, io, json, math, pathlib, sys, types, warnings
+import ast, asyncio, builtins, dataclasses, datetime, inspect, io, json, math, pathlib, reprlib, sys, types, warnings
 from .worker import Failed, Pictures, real_keys
 
 KINDS = ("_repr_html_", "text/html"), ("_repr_svg_", "image/svg+xml"), ("_repr_markdown_", "text/markdown"), ("_repr_latex_", "text/latex")
@@ -54,6 +54,53 @@ def data(v, depth=0):
 def missing(x):
     try: return x is None or bool(x != x)
     except (TypeError, ValueError): return type(x).__name__ == "NAType"
+
+
+class Trace:
+    """For replay.py: which line changed which variables to what."""
+    def __init__(self, name, own, send, most):
+        self.name, self.own, self.send, self.most = name, own, send, most
+        self.steps, self.count, self.short = [], 0, reprlib.Repr()
+        self.short.maxlist = self.short.maxtuple = self.short.maxdict = self.short.maxset = self.short.maxdeque = self.short.maxarray = 8
+        self.short.maxstring = self.short.maxother = 120
+
+    def say(self, v):
+        if type(v) is bool: return str(v)
+        if isinstance(v, int): return int(v) if abs(v) < 1 << 63 else str(v)
+        if isinstance(v, float): return float(v)
+        try: s = v if isinstance(v, str) else self.short.repr(v)
+        except Exception: s = f"<{type(v).__name__}>"
+        s = s if len(s) <= 160 else s[:157] + "..."
+        try: return f"{s} ({len(v)} values)" if not isinstance(v, str) and len(v) > 8 else s
+        except Exception: return s
+
+    def flush(self):
+        if self.steps: self.send("trace", self.steps)
+        self.steps = []
+
+    def __call__(self, frame, event, arg):
+        code = frame.f_code
+        if code.co_filename != self.name: return None
+        top = frame.f_globals is frame.f_locals
+        seen, last = {}, code.co_firstlineno
+        if top: seen = {n: self.say(v) for n, v in frame.f_globals.items() if n in self.own}
+
+        def look(frame, event, arg):
+            nonlocal last
+            if event in ("line", "return"):
+                here, names, values = frame.f_locals, [], []
+                for n in (self.own if top else [*code.co_varnames, *code.co_cellvars, *code.co_freevars]):
+                    if n not in here or n[0] == "." or isinstance(v := here[n], (types.ModuleType, types.FunctionType, type)): continue
+                    s = self.say(v)
+                    if n not in seen or type(seen[n]) is not type(s) or seen[n] != s and (s == s or seen[n] == seen[n]): seen[n] = s; names.append(n); values.append(s)
+                if names:
+                    self.steps.append((last, names, values))
+                    self.count += 1
+                    if len(self.steps) >= 500: self.flush()
+                    if self.count > self.most: self.flush(); raise Failed("TooManySteps", "")
+                last = frame.f_lineno
+            return look
+        return look
 
 
 class Py(Pictures):
@@ -133,15 +180,19 @@ class Py(Pictures):
         name, g = f"<cell {self.count}>", self.vars
         given = {n: json.loads(t, object_hook=lambda d: v if "\x01map" in d and (v := real_keys(d)) is not d else Row(d)) for n, t in values.items() if n not in g}
         g.update(given)
-        before, last = dict(g), None
+        before, last, trace = dict(g), None, None
         sys.stdout, sys.stderr = self.out, self.err
         try:
             tree = ast.parse(code, name)
+            own = dict.fromkeys(n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id not in vars(builtins))
+            trace = Trace(name, own, self.send, q["trace"]) if q.get("trace") else None
             tail = ast.Expression(tree.body.pop().value) if tree.body and isinstance(tree.body[-1], ast.Expr) and not code.rstrip().endswith(";") else None
             for part, mode in ((tree, "exec"), (tail, "eval")):
                 if not part: continue
                 c = compile(part, name, mode, ast.PyCF_ALLOW_TOP_LEVEL_AWAIT, dont_inherit=True)
-                last = eval(c, g)
+                if trace: sys.settrace(trace)
+                try: last = eval(c, g)
+                finally: sys.settrace(None)
                 if c.co_flags & inspect.CO_COROUTINE: last = asyncio.run(last)
             self.out.flush(), self.err.flush()
             if last is not None and not type(last).__module__.startswith("matplotlib") and not (isinstance(last, list) and last and type(last[0]).__module__.startswith("matplotlib")):
@@ -152,6 +203,7 @@ class Py(Pictures):
         except Failed: raise
         except BaseException as e: raise self._fail(e, name) from None
         finally:
+            if trace: trace.flush()
             self.out.flush(), self.err.flush()
             self.names = {n for n, v in g.items() if not n.startswith("__") and before.get(n, g) is not v}
             for n, v in given.items():

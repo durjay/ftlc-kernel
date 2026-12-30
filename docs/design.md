@@ -23,6 +23,7 @@ Starting a new binary instead of loading it would add about 100 ms per cell on m
 | `plot.hpp`, `plot.py` | `plot`: the cell samples and sends numbers, Python draws the SVG |
 | `runner.c`, `runner_macos.h`, `runner_linux.h` | The live process and the loaders |
 | `complete.py` | Member completion: finds the expression before the cursor and where to ask about it |
+| `replay.py`, `replay.hpp` | Records each change of a variable |
 | `fastsql.py`, `sql.hpp` | Scans of C++ containers for SQL cells |
 | `languages.py`, `worker.py`, `share.hpp`, `prelude.js`, `prelude.lua` | SQL, JavaScript and Lua cells |
 | `kernel.py` | Jupyter kernel |
@@ -125,6 +126,18 @@ While a number is dragged, the extension sends the cell again each time the text
 - Trials compile at `-O0`, which is faster, except for cells that ran longer than 10 ms that way.
 - Only cells that show a plot react to plain dragging, because every step runs the cell. Alt allows it in the others.
 - With live threads there is no process to return to, so trials are refused.
+
+## Replay
+
+`replay.py` puts a call after each statement of the cell that changes a variable, in the same line, and runs the result once as a trial. `n = n / 2;`
+becomes `n = n / 2; jup_rec(1, 0, n);`. There is no debugger and no debug information, so this takes as long as any other run plus about 10 ns per step.
+
+- What changes is read from the shape of the code, like in `split.py`: assignments, `++`, declarations, arguments, loop variables, `v.push_back(x)`.
+  Changes through a function that takes a reference show up where that function assigns, if it is in the same cell.
+- If FTLC does not take one of the calls, that one is left out and the cell compiled again.
+- The steps go to a file in shared memory. So they are there up to the last one after a crash, an exception or a stop.
+- A cell is ended after 50,000 steps. `constexpr` functions, `#if` parts and code of other cells are not recorded.
+- Python cells use `sys.settrace`: after each line, the variables that differ.
 
 ## Ranges and wanted results
 

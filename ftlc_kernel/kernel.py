@@ -4,7 +4,7 @@ import base64, json, threading, time
 from ipykernel.kernelbase import Kernel
 from . import __version__
 from .engine import Session
-from . import explore
+from . import explore, replay
 from .plot import Family, Plot, Slider, Stat
 
 RED, BOLD, DIM, OFF = "\x1b[31m", "\x1b[1m", "\x1b[2m", "\x1b[0m"
@@ -67,6 +67,10 @@ class FtlcKernel(Kernel):
         stop = threading.Timer(float(meta.get("ftlc_limit") or 0), s.interrupt)
         if meta.get("ftlc_limit"): stop.start()
         s.quick = (trial or "ftlc_sweep" in meta or "ftlc_seek" in meta) and cell_id not in self.slow
+        if "ftlc_replay" in meta:
+            try: return dict(ok, ftlc=replay.record(s, code, cell_id or "", meta.get("ftlc_inputs")).as_dict())
+            except ValueError as e: return dict(status="error", ename="NoReplay", evalue=str(e), traceback=[str(e)], execution_count=self.execution_count)
+            finally: stop.cancel()
         if want := meta.get("ftlc_sweep") or meta.get("ftlc_seek"):
             try: return dict(ok, ftlc=self._explore(code, want, "ftlc_seek" in meta, cell_id or "", rich))
             except ValueError as e: return dict(status="error", ename="NotFound", evalue=str(e), traceback=[str(e)], execution_count=self.execution_count)

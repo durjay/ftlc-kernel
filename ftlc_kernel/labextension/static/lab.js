@@ -6,6 +6,8 @@
 // While dragging, the kernel runs the cell as a trial (metadata ftlc_trial) and rolls the session back, so nothing piles up.
 // Letting go runs the cell for real. Escape puts everything back.
 //
+// "Replay" runs a cell once more as a trial with every change of a variable written down, and then goes through these steps.
+//
 // This file is a JupyterLab extension as it is, without a build: JupyterLab calls init() with the packages it shares, then get().
 (() => {
   let shared;
@@ -89,6 +91,31 @@
       .ftlc-range span { color: var(--jp-ui-font-color2); }
       .ftlc-live { cursor: pointer; padding: 0 8px; border: 0; border-radius: 4px; background: none; color: var(--jp-ui-font-color2); font: var(--jp-ui-font-size1, 13px) var(--jp-ui-font-family, sans-serif); }
       .ftlc-live[aria-pressed=true] { color: #fff; background: #2e7d32; }
+      .ftlc-replay { margin: 4px 0 6px var(--jp-cell-prompt-width, 64px); padding: 6px 10px 8px; border: 1px solid var(--jp-border-color2); border-radius: 6px; background: var(--jp-layout-color1);
+                     font: var(--jp-ui-font-size1, 13px) var(--jp-ui-font-family, sans-serif); font-variant-numeric: tabular-nums; color: var(--jp-ui-font-color1); }
+      .ftlc-replay.ftlc-old .ftlc-vars { opacity: .45; }
+      .ftlc-bar { display: flex; align-items: center; gap: 4px; }
+      .ftlc-vars input[type=range] { width: calc(100% + 14px); margin: 0 -7px; accent-color: var(--jp-warn-color1, #f57c00); }
+      .ftlc-bar input[type=text] { width: 120px; font: inherit; color: inherit; background: var(--jp-input-background, transparent); border: 1px solid var(--jp-border-color1); border-radius: 3px; padding: 2px 5px; }
+      .ftlc-bar button { font: inherit; color: var(--jp-ui-font-color1); min-width: 26px; height: 24px; padding: 0 6px; border: 0; border-radius: 4px; background: none; cursor: pointer; }
+      .ftlc-bar button:hover { background: var(--jp-layout-color3); }
+      .ftlc-bar output { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 8px; color: var(--jp-ui-font-color2); }
+      .ftlc-vars { display: grid; grid-template-columns: fit-content(14em) minmax(9em, 16em) minmax(80px, 1fr); gap: 6px 12px; align-items: center; margin-top: 4px; padding-right: 8px; max-height: 260px; overflow: hidden auto; }
+      .ftlc-vars button { font: var(--jp-code-font-size, 13px) var(--jp-code-font-family, monospace); color: inherit; background: none; border: 1px solid transparent; border-radius: 4px; padding: 1px 6px; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; }
+      .ftlc-vars button:hover { background: var(--jp-layout-color3); }
+      .ftlc-vars button[aria-pressed=true] { border-color: var(--jp-brand-color1); background: var(--jp-brand-color3, #bbdefb44); }
+      .ftlc-vars .ftlc-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--jp-code-font-family, monospace); font-size: var(--jp-code-font-size, 13px); }
+      .ftlc-vars .ftlc-now.ftlc-new { font-weight: 700; }
+      .ftlc-vars .ftlc-now s { font-weight: 400; opacity: .6; margin-right: 6px; }
+      .ftlc-history { position: relative; height: 26px; cursor: pointer; }
+      .ftlc-history svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+      .ftlc-history path { fill: none; stroke: var(--jp-brand-color1); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+      .ftlc-history div { position: absolute; top: -1px; bottom: -1px; right: 0; border-left: 2px solid var(--jp-warn-color1, #f57c00); background: color-mix(in srgb, var(--jp-layout-color1) 60%, transparent); }
+      .ftlc-steps { position: absolute; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
+      .ftlc-steps .ftlc-here { position: absolute; left: 0; right: 0; border-left: 3px solid var(--jp-warn-color1, #f57c00); background: color-mix(in srgb, var(--jp-warn-color1, #f57c00) 13%, transparent); }
+      .ftlc-steps button { position: absolute; pointer-events: auto; cursor: pointer; border: 0; border-radius: 4px; padding: 0 6px; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+                           font: var(--jp-code-font-size, 13px) var(--jp-code-font-family, monospace); color: var(--jp-ui-font-color2); background: var(--jp-layout-color2); }
+      .ftlc-steps button.ftlc-new { color: var(--jp-ui-font-color0); font-weight: 700; }
       .ftlc-over .cm-content, .ftlc-over .cm-content * { cursor: ew-resize !important; }`;
     document.head.append(style);
     document.body.append(mark, label);
@@ -175,6 +202,11 @@
 
     function typed(panel) {
       if (range && !range.cell.isDisposed && range.cell.model.sharedModel.getSource() !== range.source) closeRange(true);
+      if (replay && replay.panel === panel) {
+        const r = replay;
+        if (r.cell.isDisposed) r.close();
+        else if (r.source !== undefined && r.cell.model.sharedModel.getSource() !== r.source) clearTimeout(r.wait), r.node.classList.add("ftlc-old"), r.wait = setTimeout(() => replay === r && r.record().catch(() => {}), PAUSE);
+      }
       const cell = panel.content.activeCell, s = stateOf(panel);
       if (!cell || cell.model.type !== "code" || drag) return;
       const id = cell.model.id, source = cell.model.sharedModel.getSource();
@@ -198,7 +230,7 @@
       wired.add(kernel);
       kernel.anyMessage.connect((_, { msg, direction }) => {
         const s = stateOf(panel);
-        if (direction === "send" && msg.header.msg_type === "execute_request" && !Object.keys(msg.metadata ?? {}).some(k => /^ftlc_(auto|trial|sweep|seek)$/.test(k))) {
+        if (direction === "send" && msg.header.msg_type === "execute_request" && !Object.keys(msg.metadata ?? {}).some(k => /^ftlc_(auto|trial|sweep|seek|replay)$/.test(k))) {
           clearTimeout(s.timer), s.typed = null, s.todo.delete(msg.metadata?.cellId);
           const cell = panel.content.widgets.find(c => c.model.id === msg.metadata?.cellId);
           if (cell) note(cell, "");
@@ -216,14 +248,207 @@
       const w = new Widget({ node: document.createElement("button") });
       w.node.className = "ftlc-live", w.node.textContent = "Live";
       w.node.title = "Run cells while they are written, and the cells that use what they define";
-      const draw = () => { w.node.setAttribute("aria-pressed", String(!!panel.model?.getMetadata("ftlc_live"))); w.setHidden(!isOurs(panel.sessionContext.session?.kernel, draw)); };
+      const draw = () => { w.node.setAttribute("aria-pressed", String(!!panel.model?.getMetadata("ftlc_live"))); w.setHidden(!isOurs(panel.sessionContext.session?.kernel, draw)), r.setHidden(w.isHidden); };
       w.node.onclick = () => {
         panel.model.setMetadata("ftlc_live", !panel.model.getMetadata("ftlc_live"));
         if (!live(panel)) panel.content.widgets.forEach(c => note(c, "")), stateOf(panel).todo.clear();
         draw();
       };
-      panel.toolbar.insertItem(10, "ftlc-live", w);
+      const r = new Widget({ node: document.createElement("button") });
+      r.node.className = "ftlc-live", r.node.textContent = "Replay";
+      r.node.title = "Go through the selected cell step by step: every change of a variable";
+      r.node.onmousedown = e => e.preventDefault();                                                // the cell stays selected
+      r.node.onclick = () => startReplay(panel);
+      panel.toolbar.insertItem(10, "ftlc-live", w), panel.toolbar.insertItem(11, "ftlc-replay", r);
       panel.context.ready.then(draw), panel.sessionContext.kernelChanged.connect(draw), panel.sessionContext.statusChanged.connect(draw);
+    }
+
+    // ---- Replay: the steps of one cell. Each variable has one history, whichever lines change it.
+    let replay = null;
+    const shown = v => typeof v === "number" ? v.toLocaleString("en-US", { maximumSignificantDigits: Number.isInteger(v) ? 16 : 6 }) : v === null ? "" : String(v);
+    const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+    // The last entry of a sorted list that is not after k, or -1
+    const upTo = (at, k) => { let a = 0, b = at.length; while (a < b) { const m = (a + b) >> 1; at[m] <= k ? a = m + 1 : b = m; } return a - 1; };
+
+    class Replay {
+      constructor(panel, cell) {
+        Object.assign(this, { panel, cell, step: 0, pin: null, steps: 0, vars: new Map(), lines: new Map() });
+        const button = (text, title, onclick) => el("button", { type: "button", textContent: text, title, onclick });
+        this.scrub = el("input", { type: "range", min: 1, step: 1, title: "← and → go one step, Space plays" });
+        this.where = el("output"), this.play = button("▶", "Play (Space)", () => this.toggle());
+        this.find = el("input", { type: "text", placeholder: "find: n > 1000", title: "A variable, or a condition such as n > 1000. Enter goes to the next step where it holds, Shift+Enter to the one before" });
+        this.bar = el("div", { className: "ftlc-bar" }, button("⇤", "First step", () => this.go(0)), button("‹", "One step back (←)", () => this.next(-1)), this.play, button("›", "One step on (→)", () => this.next(1)),
+          button("⇥", "Last step", () => this.go(this.steps - 1)), this.where, this.find, button("×", "Close (Escape)", () => this.close()));
+        this.table = el("div", { className: "ftlc-vars" });
+        this.node = el("div", { className: "ftlc-replay" }, this.bar, this.table);
+        this.layer = el("div", { className: "ftlc-steps" });
+        this.scrub.oninput = () => { this.stop(), this.go(this.scrub.value - 1); };
+        this.find.oninput = () => { this.find.setCustomValidity(""); };
+        this.node.onkeydown = e => {
+          if (e.key === "Escape") return e.preventDefault(), e.stopPropagation(), this.close();
+          if (e.target === this.find) { if (e.key === "Enter") e.preventDefault(), this.search(e.shiftKey ? -1 : 1); return e.stopPropagation(); }
+          const way = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+          if (way) e.preventDefault(), this.stop(), this.next(way);
+          else if (e.key === " " && e.target.tagName !== "BUTTON") e.preventDefault(), this.toggle();
+          else return;
+          e.stopPropagation();
+        };
+        cell.node.insertBefore(this.node, cell.node.querySelector(":scope > .jp-Cell-outputWrapper"));
+        const editor = cell.node.querySelector(".jp-InputArea-editor");
+        editor.style.position = "relative", editor.append(this.layer);
+        this.sized = new ResizeObserver(() => this.lay());
+        this.sized.observe(editor);
+      }
+      async record() {
+        const source = this.source = this.cell.model.sharedModel.getSource(), old = this.steps;
+        const { content, ok } = await request(this.panel, this.cell, { ftlc_replay: true, ftlc_limit: LIMIT }).done;
+        if (replay !== this || this.cell.isDisposed) return;
+        if (source !== this.cell.model.sharedModel.getSource()) return this.record();                // more was typed meanwhile
+        this.node.classList.toggle("ftlc-old", !ok);
+        if (!ok) { this.where.textContent = content.evalue ?? "", this.where.title = content.evalue ?? ""; if (!old) note(this.cell, content.evalue), this.close(); return; }
+        const f = content.ftlc, last = this.step === old - 1, held = document.activeElement === this.scrub || !old;
+        this.steps = f.steps, this.error = f.error || (f.full ? "stopped at the limit" : "");
+        this.vars.clear(), this.lines.clear();
+        const entries = new Map(), lineOf = new Int32Array(f.steps);
+        for (const { line, names, at, values } of f.lines) {
+          names.forEach((n, i) => { const e = entries.get(n) ?? entries.set(n, []).get(n); at.forEach((k, j) => e.push([k, values[i][j]])); });
+          const l = this.lines.get(line) ?? this.lines.set(line, []).get(line);
+          at.forEach((k, j) => { l.push([k, names.map((n, i) => [n, values[i][j]])]); lineOf[k] = line; });
+        }
+        for (const l of this.lines.values()) l.sort((a, b) => a[0] - b[0]);
+        this.lineAt = lineOf;
+        for (const [n, e] of entries) { e.sort((a, b) => a[0] - b[0]); this.vars.set(n, { at: e.map(x => x[0]), values: e.map(x => x[1]) }); }
+        if (!this.vars.has(this.pin)) this.pin = null;
+        this.build();
+        if (held) this.scrub.focus({ preventScroll: true });
+        this.go(old ? last ? this.steps - 1 : Math.min(this.step, this.steps - 1) : f.error ? this.steps - 1 : 0);       // after an error the last step is the one to look at
+      }
+      build() {
+        this.scrub.max = Math.max(1, this.steps);
+        this.table.replaceChildren(el("div"), el("div"), this.scrub), this.layer.replaceChildren();
+        for (const [name, v] of this.vars) {
+          v.pin = el("button", { type: "button", textContent: name, title: `Step only through the changes of ${name}`, onclick: () => { this.pin = this.pin === name ? null : name; this.draw(); } });
+          v.now = el("div", { className: "ftlc-now" }), v.head = el("div");
+          v.box = el("div", { className: "ftlc-history", title: "Click to go there" });
+          v.box.innerHTML = `<svg viewBox="0 0 1000 100" preserveAspectRatio="none"><path d="${this.path(v)}"/></svg>`;
+          v.box.append(v.head);
+          const to = e => { const b = v.box.getBoundingClientRect(); this.stop(), this.go(Math.round((e.clientX - b.left) / b.width * (this.steps - 1))); };
+          v.box.onpointerdown = e => { e.preventDefault(), v.box.setPointerCapture(e.pointerId), to(e); };
+          v.box.onpointermove = e => { if (e.buttons) to(e); };
+          this.table.append(v.pin, v.now, v.box);
+        }
+        this.here = el("div", { className: "ftlc-here" });
+        this.layer.append(this.here);
+        this.tags = new Map();
+        for (const line of this.lines.keys()) {
+          const tag = el("button", { type: "button", title: "Go to the next time this line changes something", onclick: () => { const l = this.lines.get(line), i = upTo(l.map(x => x[0]), this.step); this.stop(), this.go(l[(i + 1) % l.length][0]); } });
+          this.tags.set(line, tag), this.layer.append(tag);
+        }
+        this.lay();
+      }
+      // Numbers as a line; anything else as a mark at each change.
+      path(v) {
+        const X = k => (this.steps > 1 ? k / (this.steps - 1) * 1000 : 0).toFixed(1), numbers = v.values.filter(x => typeof x === "number");
+        if (!numbers.length) { const skip = Math.ceil(v.at.length / 1000); return v.at.filter((_, i) => i % skip === 0).map(k => `M${X(k)} 35V65`).join(""); }
+        let lo = Infinity, hi = -Infinity;
+        for (const x of numbers) lo = Math.min(lo, x), hi = Math.max(hi, x);
+        const Y = x => (hi === lo ? 50 : 96 - (x - lo) / (hi - lo) * 92).toFixed(1), n = v.at.length, group = Math.ceil(n / 700);
+        let d = "", open = false;
+        for (let i = 0; i < n; i += group) {                                                       // of many, the lowest and highest of each stretch
+          let a = Infinity, b = -Infinity;
+          for (let j = i; j < Math.min(n, i + group); j++) if (typeof v.values[j] === "number") a = Math.min(a, v.values[j]), b = Math.max(b, v.values[j]);
+          if (a > b) { open = false; continue; }
+          d += open ? `H${X(v.at[i])}V${Y(a)}` : `M${X(v.at[i])} ${Y(a)}`, open = true;
+          if (b > a) d += `V${Y(b)}V${Y(v.values[Math.min(n, i + group) - 1])}`;
+        }
+        return d + (open ? "H1000" : "");
+      }
+      // Where the lines are on the screen.
+      lay() {
+        if (!this.tags) return;
+        const content = this.cell.node.querySelector(".cm-content"), view = content && EditorView.findFromDOM(content);
+        if (!view) return;
+        const box = this.layer.getBoundingClientRect();
+        this.place = new Map();
+        for (const [line, tag] of this.tags) {
+          if (line > view.state.doc.lines) continue;
+          const l = view.state.doc.line(line), a = view.coordsAtPos(l.from, 1), b = view.coordsAtPos(l.to, -1) ?? a;
+          if (!a) continue;
+          this.place.set(line, [a.top - box.top, b.bottom - box.top]);
+          const left = b.right - box.left + 18;
+          Object.assign(tag.style, { top: b.top - box.top + "px", height: b.bottom - b.top + "px", lineHeight: b.bottom - b.top + "px", ...(left < box.width * 0.7 ? { left: left + "px", right: "" } : { left: "", right: "4px" }) });
+        }
+        this.draw();
+      }
+      go(k) { this.step = Math.max(0, Math.min(this.steps - 1, k)), this.draw(); }
+      next(way) {
+        if (this.pin === null) return this.go(this.step + way);
+        const { at } = this.vars.get(this.pin), i = upTo(at, this.step);
+        const k = way > 0 ? at[i + 1] : at[i] === this.step ? at[i - 1] : at[i];
+        if (k !== undefined) this.go(k);
+        return k;
+      }
+      search(way) {
+        const m = /^\s*(.+?)\s*(?:(==|!=|<=|>=|=|<|>)\s*(.+?)\s*)?$/.exec(this.find.value), bad = t => { this.find.setCustomValidity(t), this.find.reportValidity(); };
+        const v = m && this.vars.get(m[1]);
+        if (!v) return bad(m ? `there is no variable ${m[1]} here` : "a variable, or a condition such as n > 1000");
+        const [, , op, right] = m, num = right !== undefined && right.trim() !== "" && isFinite(Number(right)) ? Number(right) : null, word = right?.replace(/^(["'])(.*)\1$/, "$2");
+        const test = { undefined: () => true, "=": x => num !== null && typeof x === "number" ? x === num : String(x) === word, "!=": x => num !== null && typeof x === "number" ? x !== num : String(x) !== word,
+                       "<": x => typeof x === "number" && x < num, "<=": x => typeof x === "number" && x <= num, ">": x => typeof x === "number" && x > num, ">=": x => typeof x === "number" && x >= num }[op === "==" ? "=" : op];
+        if (op && /[<>]/.test(op) && num === null) return bad(`${right} is not a number`);
+        const hits = v.at.filter((_, i) => test(v.values[i]));
+        if (!hits.length) return bad("that never happens");
+        this.stop();
+        const i = upTo(hits, this.step), k = way > 0 ? (i + 1) % hits.length : (hits[i] === this.step ? i - 1 + hits.length : i + hits.length) % hits.length;
+        this.go(hits[k]);
+        this.where.textContent = `match ${k + 1} of ${hits.length} · ${this.where.textContent}`;
+      }
+      toggle() {
+        if (this.timer) return this.stop();
+        if (this.step >= this.steps - 1) this.go(0);
+        const jump = Math.max(1, Math.round((this.pin === null ? this.steps : this.vars.get(this.pin).at.length) / 400));          // at most about 12 seconds in all
+        this.play.textContent = "❚❚", this.play.title = "Pause (Space)";
+        this.timer = setInterval(() => {
+          const old = this.step;
+          for (let k = 0; k < jump; k++) this.next(1);
+          if (this.step === old) this.stop();
+        }, Math.max(30, Math.min(400, 6000 / this.steps)));
+      }
+      stop() { clearInterval(this.timer), this.timer = 0, this.play.textContent = "▶", this.play.title = "Play (Space)"; }
+      draw() {
+        if (!this.steps || !this.place) return;
+        const k = this.step, line = this.lineAt[k], share = this.steps > 1 ? k / (this.steps - 1) * 100 : 0;
+        this.scrub.value = k + 1;
+        this.where.textContent = `step ${(k + 1).toLocaleString("en-US")} of ${this.steps.toLocaleString("en-US")}${k === this.steps - 1 && this.error ? ` · ${this.error}` : ` · line ${line}`}`;
+        this.where.title = this.error;
+        for (const [name, v] of this.vars) {
+          const i = upTo(v.at, k), fresh = v.at[i] === k;
+          v.now.classList.toggle("ftlc-new", fresh);
+          v.now.replaceChildren(...(fresh && i > 0 && v.values[i - 1] !== v.values[i] ? [el("s", { textContent: shown(v.values[i - 1]) })] : []), i < 0 ? "–" : shown(v.values[i]));
+          v.now.title = i < 0 ? "not set yet" : String(v.values[i]);
+          v.head.style.left = share + "%";
+          v.pin.setAttribute("aria-pressed", String(this.pin === name));
+        }
+        for (const [l, tag] of this.tags) {
+          const all = this.lines.get(l), at = all.at_ ??= all.map(x => x[0]), i = upTo(at, k);
+          tag.style.visibility = i < 0 || !this.place.has(l) ? "hidden" : "visible";
+          if (i >= 0) tag.textContent = all[i][1].map(([n, x]) => `${n} = ${shown(x)}`).join("  "), tag.classList.toggle("ftlc-new", at[i] === k);
+        }
+        const [top, bottom] = this.place.get(line) ?? [0, 0];
+        Object.assign(this.here.style, { top: top + "px", height: bottom - top + "px" });
+      }
+      close() {
+        if (replay === this) replay = null;
+        this.stop(), clearTimeout(this.wait), this.sized.disconnect(), this.node.remove(), this.layer.remove();
+      }
+    }
+    function startReplay(panel) {
+      const cell = panel.content.activeCell, same = replay?.cell === cell;
+      replay?.close();
+      if (same || cell?.model.type !== "code" || !isOurs(panel.sessionContext.session?.kernel)) return;
+      note(cell, "");
+      replay = new Replay(panel, cell);
+      replay.record().catch(e => console.warn("ftlc-kernel:", e));
     }
 
     // A slider belongs to the cell whose output it is in. While it moves the cell runs as a trial, like while dragging.

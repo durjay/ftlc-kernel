@@ -88,6 +88,7 @@ class Session:
         self.count = 0
         self.at: dict[str, float] = {}
         self.auto = False
+        self.trace: list | None = None      # takes the steps of a Python cell, see replay.py
         self.quick = False           # compile at -O0, for cells that run briefly
         self.level = self.flags      # the flags of the cell being compiled
         self.reset()
@@ -225,6 +226,7 @@ class Session:
         if '#include "plot.hpp"' in extra:
             at = "".join(f'{{{c_text(k)}, {v!r}}}, ' for k, v in self.at.items())
             lines.append(f"namespace __jup {{ const Input inputs[] = {{{at}{{nullptr, 0}}}}; }}")
+        if any("__jrec" in e.item.ids for e in body): lines.append('#include "replay.hpp"')
         if any("__jup" in e.item.ids for e in body): lines.append('#include "sql.hpp"')
         if any(e.item.ids & {"jup_share", "jup_load"} or e.item.kind == "expr" for e in body): lines.append('#include "share.hpp"')
 
@@ -331,7 +333,7 @@ class Session:
     def execute(self, code: str, on_output: Callable[[str, str], None] = lambda s, t: None,
                 on_display: Callable[[str, bytes], None] = lambda m, d: None, cell_id: str = "", keep: bool = True,
                 on_rich: Callable[[plot.Plot | languages.Table], None] | None = None, trial: bool = False,
-                inputs: dict | None = None, auto: bool = False) -> Result:
+                inputs: dict | None = None, auto: bool = False, trace: list | None = None) -> Result:
         """Run one cell. SIGINT stops it, when called on the main thread; interrupt() does from anywhere.
         A plot or table goes to on_rich, or as SVG or HTML to on_display. A trial runs the cell and then puts the session back as it was.
         `inputs` are positions of sliders, by label. `auto` marks a run nobody asked for: it may change a variable of another cell only if
@@ -364,7 +366,7 @@ class Session:
         was = self.count, self.seq, self.slots, self.numbers.read_bytes() if trial and self.numbers.exists() else None
         self.at = {**self.inputs.get(cell_id, {}), **{str(k): float(v) for k, v in (inputs or {}).items()}}
         if cell_id and self.at and not trial: self.inputs[cell_id] = self.at
-        self.auto = auto
+        self.auto, self.trace = auto, trace
         self.epoch += not trial
         try:
             if m := languages.MAGIC.match(code): r = self._other_language(m, code[m.end():], on_output, show, rich, cell_id, trial)
@@ -426,11 +428,12 @@ class Session:
 
         def message(kind, *a):
             if kind == "out": on_output(*a)
+            elif kind == "trace": self.trace += a[0]
             elif kind == "result": on_display("text/plain;result", a[0].encode(errors="replace"))
             elif kind == "table": on_rich(languages.Table(*a))
             elif kind == "bundle": on_rich(languages.Bundle(*a))
             else: on_display(*a)
-        request = dict(language=language, code=code, tables=tables, values=values, wanted=bool(target), names=sorted(languages.words(code)), cell=cell_id, trial=trial, fast=[(f.source, f.at, f.end, f.text) for f in fast])
+        request = dict(language=language, code=code, tables=tables, values=values, wanted=bool(target), names=sorted(languages.words(code)), cell=cell_id, trial=trial, trace=50_000 if self.trace is not None else 0, fast=[(f.source, f.at, f.end, f.text) for f in fast])
         try:
             if python and self.worker:                   # the tables of SQL, by name; C++ variables go first
                 got = self.worker.run(dict(language="tables", names=[n for n in request["names"] if n not in values]), self.wake_r, lambda: False, message)

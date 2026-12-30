@@ -6,7 +6,7 @@ import anyio
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
-from . import __version__, explore
+from . import __version__, explore, replay
 from .engine import Result, Session
 
 IMAGES = ("image/png", "image/jpeg", "image/gif", "image/webp")      # what models can look at; SVG goes as text
@@ -170,6 +170,14 @@ class Server:
             return f"{f.where.name} = {f.text} gives {f.got:.10g}" + ("" if f.reached else f"; no value that was tried gets to {target:g}") + f" ({f.runs} runs)"
         return await self.explore(work)
 
+    async def replay(self, code: str, show: int = 40) -> str:
+        """Run C++ or %%py code and get every step: each statement that changed a variable, its line and the new value.
+
+        For finding out where a loop or a function goes wrong, without adding prints. First comes a summary for each line (how often, from
+        where to where, the last value), then `show` steps from the start and the end. A crash or endless loop shows the steps up to it.
+        The session stays as it was. At most 50,000 steps are recorded."""
+        return await self.explore(lambda s: replay.record(s, code).text(code, max(2, min(show, 400))))
+
     async def variables(self) -> str:
         """The name and current value of every live variable of the session."""
         out = {}
@@ -192,7 +200,7 @@ def build() -> MCPServer:
         finally: server.close()
     m = MCPServer("ftlc", title="C++23 (FTLC)", version=__version__, instructions=GUIDE, lifespan=lifespan, log_level="WARNING")
     m.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=True), structured_output=False)(server.run)
-    for t in (server.try_values, server.find_value): m.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=True), structured_output=False)(t)
+    for t in (server.try_values, server.find_value, server.replay): m.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=True), structured_output=False)(t)
     m.tool(annotations=ToolAnnotations(read_only_hint=True), structured_output=False)(server.variables)
     m.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=False), structured_output=False)(server.reset)
     m.stop = server.close

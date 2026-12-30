@@ -310,3 +310,52 @@ def test_ranges_and_results(tmp_path_factory):
         page.mouse("mouseReleased", x, y)
         wait(lambda: re.search(r"double x = 2\.2\d+; // \U0001f600", page.source(3)))
         wait(lambda: page.output(3).startswith("Square\n4.9"))
+
+
+def test_replay(tmp_path_factory):
+    cells = ["int n = 27, steps = 0;\nwhile (n != 1) {\n  if (n % 2 == 0) n = n / 2;\n  else n = 3 * n + 1;\n  steps++;\n}", "int q = 1; int* p = nullptr; q = 2; *p = 3;", "%%py\ntext = ''\nfor c in 'abc':\n    text += c", "1 + 1"]
+    with jupyterlab(tmp_path_factory.mktemp("replay"), cells) as page:
+        press = "[...document.querySelectorAll('.ftlc-live')].find(b => b.textContent === 'Replay')"
+        wait(lambda: page.js(press + "?.offsetWidth > 0"))
+
+        def click(js):
+            x, y = page.js(f"(b => [b.x + b.width / 2, b.y + b.height / 2])(({js}).getBoundingClientRect())")
+            page.mouse("mousePressed", x, y), page.mouse("mouseReleased", x, y)
+
+        def replay(k):
+            x, y = page.js(f"(b => [b.x + b.width - 30, b.y + 8])(document.querySelectorAll('.jp-CodeCell')[{k}].querySelector('.cm-content').getBoundingClientRect())")
+            page.mouse("mousePressed", x, y), page.mouse("mouseReleased", x, y)
+            click(press)
+        where = lambda: page.js("document.querySelector('.ftlc-replay output')?.textContent ?? ''")
+        value = lambda name: page.js(f"(b => b.nextSibling.lastChild.textContent)([...document.querySelectorAll('.ftlc-vars button')].find(b => b.textContent === '{name}'))")
+        tags = lambda: page.js("[...document.querySelectorAll('.ftlc-steps button')].filter(b => b.style.visibility !== 'hidden').map(b => b.textContent)")
+        replay(0)
+        wait(lambda: where() == "step 1 of 223 · line 1")
+        assert tags() == ["n = 27  steps = 0"] and value("n") == "27"
+        key(page, "ArrowRight", 39)
+        assert where() == "step 2 of 223 · line 4" and value("n") == "82" and value("steps") == "0"
+        click("document.querySelector('.ftlc-bar input[type=text]')")
+        page.call("Input.insertText", text="n > 9000")
+        key(page, "Enter", 13)
+        assert value("n") == "9,232" and where().startswith("match 1 of 1")
+        if "SHOT6" in os.environ: page.shot(os.environ["SHOT6"])
+        click("[...document.querySelectorAll('.ftlc-vars button')].find(b => b.textContent === 'steps')")          # only its changes
+        page.js("document.querySelector('.ftlc-vars input[type=range]').focus()")
+        n = int(value("steps"))
+        for _ in range(3): key(page, "ArrowRight", 39)
+        assert int(value("steps")) == n + 3 and where().endswith("line 5")
+        b = page.js("(b => [b.x, b.y, b.width])(document.querySelector('.ftlc-history').getBoundingClientRect())")
+        page.mouse("mousePressed", b[0] + b[2] - .3, b[1] + 9), page.mouse("mouseReleased", b[0] + b[2] - .3, b[1] + 9)
+        wait(lambda: where().startswith("step 223") and value("steps") == "111")
+        write(page, 0, "27", "7")                            # the steps follow the text
+        wait(lambda: "of 33" in where() and value("steps") == "16")
+        replay(1)                                            # a crash: the last step before it
+        wait(lambda: "SIGSEGV" in where() and value("q") == "2")
+        assert page.js("document.querySelectorAll('.ftlc-replay').length") == 1
+        replay(2)
+        wait(lambda: "of 7" in where())
+        key(page, "Escape", 27)
+        wait(lambda: page.js("document.querySelectorAll('.ftlc-replay, .ftlc-steps').length") == 0)
+        replay(3)
+        wait(lambda: "no statement" in note(page, 3))
+        assert page.output(0) == ""
