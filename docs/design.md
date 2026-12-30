@@ -1,0 +1,89 @@
+# How ftlc-kernel works
+
+FTLC is a batch compiler: it has no incremental mode, no shared libraries and no working `dlopen`. ftlc-kernel compiles each cell as
+its own small program, then loads that program into a process that stays alive. Numbers are medians on an Apple M5 Pro with macOS 27.2 and FTLC 0.5.5.
+
+| Step of a cell | ms |
+|---|---|
+| Split and generate | 0.2 |
+| `ftlc -O1`, process start included | 15-22 |
+| Fork, load, report | ~1 |
+| **Total in the engine**, the same at cell 1 and cell 40 | **~24** |
+| **Through Jupyter** | **~28** |
+
+Starting a new binary instead of loading it would add about 100 ms per cell on macOS, which checks every new executable.
+
+## Parts
+
+| File | Job |
+|---|---|
+| `split.py` | Sorts a cell into includes, declarations, functions, variables, statements and a last expression to show. Reads tokens only; FTLC does all checking |
+| `engine.py` | The session: finds what a cell needs, generates its program, compiles it, runs it, keeps the result |
+| `prelude.hpp` | Included in each cell: variable slots, heap, display functions, type checks |
+| `runner.c`, `runner_macos.h`, `runner_linux.h` | The live process and the loaders |
+| `kernel.py`, `__main__.py` | Jupyter kernel; JSON-lines interface for agents |
+
+## Cells
+
+- **Declarations** are kept as text and compiled again with the cells that need them. Redefining a function also changes its callers.
+- **Variables** are live objects in numbered slots. A cell binds only the ones it can reach by name.
+- **Statements** run once, in order.
+- If a cell does not compile, nothing changes. After an uncaught exception, what ran before the throw is kept, as in Python.
+- A cell with a `main` runs as a program.
+- `#line` moves the position of a diagnostic but not of its suggested fixes, so the engine maps those itself.
+
+## Running a cell
+
+| | macOS arm64 | Linux x86-64 |
+|---|---|---|
+| Load | Copy segments, rebase, bind | Copy segments; a `-pie` program relocates itself |
+| Enter | Call the entry point | Build arguments and auxiliary vector on a stack, then jump |
+| Return | `_exit` is bound to a `longjmp` | A seccomp filter traps `exit_group` from cell addresses |
+| Heap | libSystem's | The runner's own, without thread-local state |
+
+- **One heap.** The prelude's `malloc` family calls the runner, so memory from one cell can be freed in another.
+- **Old programs stay mapped**, so pointers to literals and running threads stay valid.
+- **Rollback.** The runner forks before each cell. After a success the child is the session; after a crash or interrupt the parent
+  goes on. `fork` copies only one thread, so a session with live threads runs without this protection.
+
+## Values that hold code
+
+FTLC stores vptrs and function pointers as small numbers, assigned per build. Without care, a value from an earlier cell could call
+the wrong function.
+
+**With an ftlc that has `-fnumber-file`** (0.5.5 and 0.5.6 do not), the numbers stay the same for the session and every kind of value
+is kept. The engine checks for the option at start.
+
+- A lambda made in a statement is not part of later cells. The engine compiles such code again, switched off, word for word:
+  FTLC names a closure after the text of the declaration around it. Cells that keep lambdas therefore get slower, from 26 ms to 46 ms after 60 of them.
+- If a redefinition breaks that code, it goes with a warning, and calling it throws `std::bad_function_call`.
+- If a class with virtual functions changes its layout, old objects behind a base pointer cannot be used or deleted. Trying to
+  stops the cell, which is rolled back. Run the cell that defines the variable again.
+
+**Without the option**, the prelude looks through each variable's type. One that holds a vptr, function pointer, `std::function`,
+`shared_ptr` or `any` works within its cell and is then dropped, and a later use says why. A `void*`, or a virtual object owned only
+by raw library storage, is not detected.
+
+In both cases, using a variable whose class was redefined with another layout is a `StaleVariable` error.
+
+## Limits
+
+- Function-local `static`s, `rand()` and the format settings of `std::cout` start over in each cell.
+- Replaced variables are leaked, since something may still point at them. `%reset` frees everything.
+- The loaders rely on details of the executables FTLC writes. The macOS one stops with an error on a layout it does not know.
+- Linux was tested in an emulated VM only, so its speed is not known. Inside a cell, `sudo` does not work there.
+- Linux arm64, Windows and the browser are not supported.
+
+## Agents
+
+`ftlc-kernel agent` answers each JSON line with one JSON line. The Jupyter reply carries the same object under `ftlc`.
+
+- `status` is `ok`, `compile_error`, `runtime_error`, `crash`, `interrupted`, `incomplete` or `internal`.
+- Other fields: `diagnostics`, `fixed_code`, `defined`, `not_kept`, `warnings`, `timing_ms`, `rolled_back`, and the output.
+- Suggested fixes are returned, never applied.
+- Cells run with the user's full rights. Put a sandbox around an agent's session.
+
+## Prior art
+
+- [evcxr](https://github.com/evcxr/evcxr/blob/main/evcxr/HOW_IT_WORKS.md) (Rust) also pairs a batch compiler with a live process, through shared libraries.
+- [xeus-cpp](https://github.com/compiler-research/xeus-cpp) uses clang-repl, a truly incremental compiler.

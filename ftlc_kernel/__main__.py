@@ -1,0 +1,60 @@
+"""ftlc-kernel install [--ftlc <path>] [--prefix <dir>] | ftlc-kernel agent | ftlc-kernel kernel -f <connection file>"""
+from __future__ import annotations
+import json, sys, tempfile
+from pathlib import Path
+
+
+def install(args):
+    from jupyter_client.kernelspec import KernelSpecManager
+    spec = dict(argv=[sys.executable, "-m", "ftlc_kernel", "kernel", "-f", "{connection_file}"], display_name="C++23 (FTLC)",
+                language="c++", interrupt_mode="signal")
+    if "--ftlc" in args:
+        ftlc = Path(args[args.index("--ftlc") + 1]).expanduser().resolve()
+        if not ftlc.is_file(): sys.exit(f"no such file: {ftlc}")
+        spec["env"] = dict(FTLC=str(ftlc))
+    with tempfile.TemporaryDirectory() as d:
+        Path(d, "kernel.json").write_text(json.dumps(spec, indent=1))
+        prefix = args[args.index("--prefix") + 1] if "--prefix" in args else None
+        print("installed in", KernelSpecManager().install_kernel_spec(d, "ftlc", user=prefix is None, prefix=prefix))
+
+
+def agent():
+    """One JSON request per line on stdin, one JSON result per line on stdout.
+
+    {"code": "...", "cell_id": "a"} runs a cell; {"op": "vars"} reads the live variables; {"op": "reset"} starts over.
+    """
+    from .engine import Session
+    s = Session()
+    try:
+        for line in sys.stdin:
+            if not line.strip(): continue
+            try:
+                q = json.loads(line)
+                op = q.get("op", "run")
+                if op == "vars": out = dict(status="ok", vars=s.inspect_state())
+                elif op == "reset": s.reset(); out = dict(status="ok")
+                elif op == "run":
+                    text, shown = {"stdout": "", "stderr": ""}, []
+                    def add(n, t): text[n] += t
+                    r = s.execute(q["code"], add, lambda m, d: shown.append(dict(mime=m, data=d.decode(errors="replace"))), str(q.get("cell_id", "")))
+                    out = dict(r.as_dict(), **text, display=shown)
+                else: out = dict(status="bad_request", error=dict(name="BadRequest", message=f"unknown op {op!r}"))
+            except (ValueError, KeyError, AttributeError) as e:
+                out = dict(status="bad_request", error=dict(name="BadRequest", message=repr(e)))
+            print(json.dumps(out), flush=True)
+    finally:
+        s.close()
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd == "install": install(sys.argv[2:])
+    elif cmd == "agent": agent()
+    elif cmd == "kernel":
+        from ipykernel.kernelapp import IPKernelApp
+        from .kernel import FtlcKernel
+        IPKernelApp.launch_instance(argv=sys.argv[2:], kernel_class=FtlcKernel)
+    else: sys.exit(__doc__)
+
+
+if __name__ == "__main__": main()

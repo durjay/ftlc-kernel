@@ -1,0 +1,115 @@
+"""The Jupyter kernel: maps Session results to the Jupyter message protocol."""
+from __future__ import annotations
+import base64, json
+from ipykernel.kernelbase import Kernel
+from . import __version__
+from .engine import Session
+
+RED, BOLD, DIM, OFF = "\x1b[31m", "\x1b[1m", "\x1b[2m", "\x1b[0m"
+
+
+def render(code: str, cell: str, d: dict) -> str:
+    """One diagnostic as text, with its source line."""
+    head = f"{BOLD}{d.get('file') or 'ftlc'}:{d['line']}:{d['col']}: {RED if d['severity'] == 'error' else ''}{d['severity']}:{OFF} {d['message']}"
+    lines = code.split("\n")
+    if d.get("file") == cell and 0 < d["line"] <= len(lines):
+        src = lines[d["line"] - 1]
+        pad = len(src.encode()[:d["col"] - 1].decode(errors="replace"))
+        head += f"\n  {src}\n  {' ' * pad}{RED}^{OFF} {d.get('label') or ''}"
+    for n in d.get("notes", []): head += f"\n  {DIM}note: {n['message']}{OFF}"
+    if d.get("help"): head += f"\n  help: {d['help']}"
+    return head
+
+
+class FtlcKernel(Kernel):
+    implementation = "ftlc-kernel"
+    implementation_version = __version__
+    banner = "FTLC C++23"
+    language_info = dict(name="c++", version="23", mimetype="text/x-c++src", file_extension=".cpp",
+                         codemirror_mode="text/x-c++src", pygments_lexer="cpp")
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.session_cpp = Session()
+
+    def _text(self, name, text):
+        self.send_response(self.iopub_socket, "stream", dict(name=name, text=text))
+
+    async def do_execute(self, code, silent, store_history=True, user_expressions=None, allow_stdin=False, *, cell_meta=None, cell_id=None):
+        s = self.session_cpp
+        ok = dict(status="ok", execution_count=self.execution_count, payload=[], user_expressions={})
+        if not code.strip(): return ok
+        if code.lstrip().startswith("%"): return self._magic(code.strip(), ok)
+
+        def display(mime, data):
+            if silent: return
+            if mime == "text/plain;result":
+                self.send_response(self.iopub_socket, "execute_result",
+                                   dict(execution_count=self.execution_count, data={"text/plain": data.decode(errors="replace")}, metadata={}))
+                return
+            if mime == "application/json" or mime.endswith("+json"):
+                try: value = json.loads(data)
+                except ValueError: value = data.decode(errors="replace")
+            elif mime.startswith("text/") or mime.endswith("+xml"): value = data.decode(errors="replace")
+            else: value = base64.b64encode(data).decode()
+            self.send_response(self.iopub_socket, "display_data", dict(data={mime: value}, metadata={}))
+
+        s.count = self.execution_count - 1               # diagnostics name the cell as the notebook shows it
+        r = s.execute(code, (lambda n, t: None) if silent else self._text, display, cell_id or "")
+        cell = f"In[{self.execution_count}]"
+        shown = [render(code, cell, d) for d in r.diagnostics]
+        info = r.as_dict()
+        if r.status == "ok":
+            shown += [f"warning: {w}" for w in r.warnings]
+            if shown and not silent: self._text("stderr", "\n".join(shown) + "\n")
+            if r.not_kept and not silent:
+                self._text("stderr", "\n".join(s.forgotten[n] for n in r.not_kept if n in s.forgotten) + "\n")
+            return dict(ok, ftlc=info)
+        e = r.error
+        tb = shown if r.status == "compile_error" else shown + [f"{RED}{e['name']}{OFF}: {e['message']}"]
+        if r.fixed_code: tb.append(f"{BOLD}suggested fix:{OFF}\n{r.fixed_code}")
+        err = dict(ename=e["name"], evalue=e["message"], traceback=tb)
+        # The whole result travels with the error, so an agent on the Jupyter protocol needs no text parsing.
+        if not silent: self.send_response(self.iopub_socket, "error", dict(err, ftlc=info))
+        return dict(err, status="error", execution_count=self.execution_count, ftlc=info)
+
+    def _magic(self, code, ok):
+        s, words = self.session_cpp, code.split()
+        if words[0] == "%reset":
+            s.reset()
+            self._text("stdout", "session cleared\n")
+        elif words[0] == "%flags":
+            if words[1:]: s.flags = words[1:]
+            self._text("stdout", "ftlc flags: " + " ".join(s.flags) + "\n")
+        elif words[0] == "%vars":
+            self._text("stdout", "".join(f"{k} = {v}\n" for k, v in s.inspect_state().items()))
+        else:
+            msg = f"unknown magic {words[0]}; there are %vars, %flags [options], %reset"
+            err = dict(ename="UnknownMagic", evalue=msg, traceback=[msg])
+            self.send_response(self.iopub_socket, "error", err)
+            return dict(err, status="error", execution_count=self.execution_count)
+        return ok
+
+    def do_complete(self, code, cursor_pos):
+        """Names of the session only; member completion needs compiler support."""
+        a = cursor_pos
+        while a and (code[a - 1].isalnum() or code[a - 1] == "_"): a -= 1
+        word = code[a:cursor_pos]
+        hits = [n for n in self.session_cpp.names() if n.startswith(word)]
+        return dict(matches=hits, cursor_start=a, cursor_end=cursor_pos, metadata={}, status="ok")
+
+    def do_inspect(self, code, cursor_pos, detail_level=0, omit_sections=()):
+        a = b = cursor_pos
+        while a and (code[a - 1].isalnum() or code[a - 1] == "_"): a -= 1
+        while b < len(code) and (code[b].isalnum() or code[b] == "_"): b += 1
+        found = [f"// {e.cell}\n" + (f"{e.item.var['type']} {e.item.text};" if e.item.kind == "var" else e.item.text)
+                 for e in self.session_cpp.entries if code[a:b] and code[a:b] in e.item.var.get("names", [e.item.name])]
+        return dict(status="ok", found=bool(found), data={"text/plain": "\n\n".join(found)} if found else {}, metadata={})
+
+    def do_is_complete(self, code):
+        s = self.session_cpp.is_complete(code)
+        return dict(status=s, indent="    ") if s == "incomplete" else dict(status=s)
+
+    def do_shutdown(self, restart):
+        self.session_cpp.close()
+        return dict(status="ok", restart=restart)

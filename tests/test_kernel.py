@@ -1,0 +1,51 @@
+"""The kernel through a real Jupyter client."""
+import time
+import pytest
+from jupyter_client.manager import KernelManager
+from jupyter_client.kernelspec import KernelSpec
+import sys
+
+
+@pytest.fixture(scope="module")
+def kc():
+    km = KernelManager()
+    km._kernel_spec = KernelSpec(argv=[sys.executable, "-m", "ftlc_kernel", "kernel", "-f", "{connection_file}"], language="c++", interrupt_mode="signal")
+    km.start_kernel()
+    c = km.client(); c.start_channels(); c.wait_for_ready(timeout=30); c.km = km
+    yield c
+    c.stop_channels(); km.shutdown_kernel(now=True)
+
+
+def run(kc, code):
+    msgs = []
+    reply = kc.execute_interactive(code, timeout=20, output_hook=msgs.append)["content"]
+    return reply, [(m["msg_type"], m["content"]) for m in msgs]
+
+
+def test_execute(kc):
+    r, m = run(kc, 'std::vector<int> v{1, 2}; std::cout << "hi\\n"; jup::svg("<svg/>"); v')
+    kinds = {k: c for k, c in m}
+    assert r["status"] == "ok" and r["ftlc"]["defined"] == ["v"]
+    assert kinds["stream"]["text"] == "hi\n" and kinds["display_data"]["data"] == {"image/svg+xml": "<svg/>"}
+    assert kinds["execute_result"]["data"]["text/plain"] == "[1, 2]"
+
+
+def test_error_is_structured(kc):
+    r, m = run(kc, "v.push_bak(3);")
+    assert r["status"] == "error" and r["ename"] == "CompileError"
+    assert r["ftlc"]["fixed_code"] == "v.push_back(3);" and r["ftlc"]["diagnostics"][0]["line"] == 1
+
+
+def test_interrupt(kc):
+    kc.execute("v.push_back(9); for (volatile int i = 0;;) i = i + 1;")
+    time.sleep(2); kc.km.interrupt_kernel()
+    while (m := kc.get_shell_msg(timeout=20))["content"].get("status") != "error": pass
+    assert m["content"]["ename"] == "Interrupted"
+    assert dict(run(kc, "v")[1])["execute_result"]["data"]["text/plain"] == "[1, 2]"
+
+
+def test_magics_and_help(kc):
+    assert "v = [1, 2]" in dict(run(kc, "%vars")[1])["stream"]["text"]
+    assert kc.complete("v", reply=True, timeout=10)["content"]["matches"] == ["v"]
+    assert kc._recv_reply(kc.is_complete("int f() {"), timeout=10)["content"]["status"] == "incomplete"
+    assert kc.inspect("v", reply=True, timeout=10)["content"]["found"]

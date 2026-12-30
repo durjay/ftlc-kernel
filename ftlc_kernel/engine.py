@@ -1,0 +1,587 @@
+"""The session: turns cells into FTLC programs, loads them into the runner and keeps the session's source.
+
+Front ends (Jupyter, the agent interface) only call Session.execute().
+"""
+from __future__ import annotations
+import codecs, hashlib, json, os, re, select, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+from .split import Incomplete, Item, idents, split
+
+HERE = Path(__file__).parent
+REPLACE_KINDS = ("decl", "func", "pre")
+
+
+@dataclass
+class Entry:
+    """A declaration or variable that later cells can use."""
+    item: Item
+    seq: float
+    cell: str            # name shown in diagnostics: In[3]
+    line: int
+    col: int
+    owner: str           # the front end's cell id; running that cell again replaces what it declared
+    id: int = -1         # variables: slot number; statements: a number of their own
+    src: str = ""        # the whole cell, for positions
+    since: float = 0     # seq of the first definition of this name; anything older cannot mean this entry by it
+
+
+@dataclass
+class Result:
+    status: str = "ok"                  # ok | compile_error | runtime_error | crash | interrupted | incomplete | internal
+    error: dict | None = None           # {name, message}
+    diagnostics: list = field(default_factory=list)
+    fixed_code: str | None = None       # the cell with FTLC's certain fixes applied
+    defined: list = field(default_factory=list)
+    not_kept: list = field(default_factory=list)
+    warnings: list = field(default_factory=list)
+    cell: str = ""                      # the name diagnostics use for this cell
+    timing_ms: dict = field(default_factory=dict)
+    rolled_back: bool = False
+
+    def as_dict(self): return {k: v for k, v in self.__dict__.items()}
+
+
+def cache_dir() -> Path:
+    return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "ftlc-kernel"
+
+
+def build_runner() -> Path:
+    """The runner is compiled once per version of runner.c, with the system compiler (it needs dlsym)."""
+    u = os.uname()
+    if (u.sysname, u.machine) not in (("Darwin", "arm64"), ("Linux", "x86_64")):
+        raise RuntimeError(f"ftlc-kernel runs on Apple silicon macOS and x86-64 Linux, not {u.sysname} {u.machine} (see docs/design.md)")
+    src = HERE / "runner.c"
+    exe = cache_dir() / ("runner-" + hashlib.sha256(b"".join(p.read_bytes() for p in sorted(HERE.glob("runner*")))).hexdigest()[:16])
+    if not exe.exists():
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        tmp = exe.with_suffix(f".{os.getpid()}")
+        subprocess.run(["cc", "-O2", "-fno-stack-protector", "-o", str(tmp), str(src)], check=True, capture_output=True)
+        os.replace(tmp, exe)
+    return exe
+
+
+class Session:
+    def __init__(self, ftlc: str | None = None, flags: list[str] | None = None):
+        self.ftlc = ftlc or os.environ.get("FTLC") or shutil.which("ftlc") or str(Path.home() / ".ftlc/bin/ftlc")
+        self.flags = flags if flags is not None else ["-O1"]
+        self.dir = Path(tempfile.mkdtemp(prefix="ftlc-kernel-"))
+        self.runner = build_runner()
+        self.numbers = self.dir / "numbers.txt"
+        self.stable = self._has_number_file()
+        self.proc = None
+        self.compiler = None
+        self.interrupted = False
+        self.wake_r, self.wake_w = os.pipe()
+        os.set_blocking(self.wake_r, False), os.set_blocking(self.wake_w, False)
+        self.count = 0
+        self.reset()
+
+    def _has_number_file(self) -> bool:
+        """Does this ftlc have -fnumber-file, which keeps class and function numbers the same across builds?"""
+        probe, out = self.dir / "probe.cpp", self.dir / "probe.txt"
+        probe.write_text('#include "prelude.hpp"\nint main() { return __jup::failed; }\n')
+        p = subprocess.run([self.ftlc, *self.flags, "-I", str(HERE), f"-fnumber-file={out}", str(probe), "-o", str(self.dir / "probe")], capture_output=True)
+        if p.returncode or not out.exists(): return False
+        # What every cell has. Only other names mean that a cell made something callable of its own.
+        self.common = {line.split(" ", 1)[1] for line in out.read_text().splitlines()}
+        return True
+
+    # ---- the runner process
+    def reset(self):
+        self._stop()
+        self.entries: list[Entry] = []
+        self.seq = 0
+        self.slots = 0
+        self.forgotten: dict[str, str] = {}
+        self.kept_code: list[Entry] = []   # statements and initializers that live values may still call into
+        self.stale_classes: list[str] = []
+        self.numbers.unlink(missing_ok=True)
+        ours, theirs = socket.socketpair()
+        self.out_r, out_w = os.pipe()
+        self.err_r, err_w = os.pipe()
+        self.proc = subprocess.Popen([str(self.runner), str(theirs.fileno())], stdin=subprocess.DEVNULL, stdout=out_w,
+                                     stderr=err_w, pass_fds=[theirs.fileno()], start_new_session=True)
+        os.close(out_w), os.close(err_w), theirs.close()
+        os.set_blocking(self.out_r, False), os.set_blocking(self.err_r, False)
+        self.ctl, self.buf, self.pid, self.snapshot = ours, b"", self.proc.pid, True
+
+    def _stop(self):
+        if self.proc is None: return
+        self.ctl.close()
+        for p in {self.pid, self.proc.pid}:
+            try: os.kill(p, signal.SIGKILL)
+            except ProcessLookupError: pass
+        self.proc.wait()
+        os.close(self.out_r), os.close(self.err_r)
+        self.proc = None
+
+    def close(self):
+        self._stop()
+        if self.wake_r >= 0: os.close(self.wake_r), os.close(self.wake_w)
+        self.wake_r = -1
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    # ---- source
+    def _visible(self, entries: list[Entry], body: list[Entry], kept: list[Entry] = ()) -> list[Entry]:
+        """What this cell needs: every declaration, but of the variables only those that something names."""
+        words = set()
+        for e in [*body, *kept]: words |= e.item.ids
+        vars_ = {}
+        for e in entries:
+            if e.item.kind in ("var", "bind"):
+                for n in e.item.var.get("names", [e.item.name]): vars_[n] = e
+            else: words |= e.item.ids
+        use, todo = set(), [n for n in vars_ if n in words]
+        while todo:
+            e = vars_[todo.pop()]
+            if id(e) in use: continue
+            use.add(id(e))
+            todo += [n for n in e.item.ids if n in vars_]
+        return [e for e in entries if e.item.kind not in ("var", "bind") or id(e) in use]
+
+    @staticmethod
+    def _order(entries: list[Entry]) -> list[Entry]:
+        """Session order, except that a redefined item moves after what it now uses (users follow it)."""
+        entries = sorted(entries, key=lambda e: (e.item.kind != "pre", e.seq))
+        by_name: dict[str, list[Entry]] = {}
+        for e in entries:
+            for n in e.item.var.get("names", [e.item.name]):
+                if n and e.item.kind != "pre": by_name.setdefault(n, []).append(e)
+        out, state = [], {}
+
+        def visit(e):
+            if id(e) in state: return
+            state[id(e)] = 1
+            for d in sorted((d for n in e.item.ids for d in by_name.get(n, ()) if d.item.key != e.item.key and d.since < e.seq), key=lambda d: d.seq): visit(d)
+            out.append(e)
+        for e in entries: visit(e)
+        return out
+
+    @staticmethod
+    def _place(old: list[Entry], body: list[Entry]) -> tuple[list[Entry], list[Entry]]:
+        """Where a cell redefines a name, what the session has that uses the name moves to just after the new definition."""
+        at = {}
+        for k, e in enumerate(body):
+            for n in e.item.var.get("names", [e.item.name]):
+                if n and e.item.kind != "pre": at[n] = (k, e.since)
+        spot: dict[int, int] = {}
+        moved = True
+        while moved:
+            moved = False
+            for o in old:
+                if o.item.kind == "pre": continue
+                k = max((at[n][0] for n in o.item.ids if n in at and at[n][1] < o.seq and n not in o.item.var.get("names", [o.item.name])), default=-1)
+                if k > spot.get(id(o), -1):
+                    spot[id(o)] = k
+                    moved = True
+                    for n in o.item.var.get("names", [o.item.name]):
+                        if n and k > at.get(n, (-1, 0))[0]: at[n] = (k, o.since)
+        out = []
+        for k, e in enumerate(body):
+            out.append(e)
+            out += [o for o in old if spot.get(id(o)) == k]
+        return [o for o in old if id(o) not in spot], out
+
+    def _program(self, old: list[Entry], body: list[Entry], new: set, kept: list[Entry] = ()):
+        """The C++ for one cell, and a map from its lines to cell lines (FTLC's fix-its give physical lines)."""
+        lines, where = ['#include "prelude.hpp"'], {}
+
+        # FTLC names a lambda after the tokens of the declaration around it and the file name where that declaration
+        # starts. So generated lines always say "session", and code compiled again later keeps its names. Their line
+        # numbers are free: for kept code they say which piece an error is in.
+        mark = [1]
+
+        def raw(s): lines.extend(s.split("\n"))
+
+        def user(e: Entry, text: str, at: int, before="", after=""):
+            line, col = e.line, e.col
+            if at != e.item.at:
+                line, col = self._pos(e, at)
+            if before: raw(f'#line {mark[0]} "session"\n' + before)
+            lines.append(f'#line {line} "{e.cell if mark[0] == 1 else f"kept {e.seq}"}"')
+            for k, s in enumerate(text.split("\n")):
+                lines.append(" " * col + s if k == 0 else s)
+                where[len(lines)] = (e.cell, line + k)
+            raw(f'#line {mark[0]} "session"\n' + (after or ";"))
+
+        def type_of(e: Entry):
+            v, i = e.item.var, e.id
+            ref = "&" in v["ptr"]
+            if e.item.kind == "bind" or v["auto"] or ref:
+                how = "decltype(auto)" if ref else "auto" + ("*" if "*" in v["ptr"] and v["auto"] else "")
+                text, at = v["init"], v["init_at"]
+                if v.get("form") in ("{", "(") : text = text[1:-1]; at += 1
+                user(e, text, at, f"static {how} __jmk_{i}() {{ return {'(' if ref or not text.startswith('{') else ''}",
+                     f"{')' if ref or not text.startswith('{') else ''}; }}")
+                raw(f"using __jty_{i} = decltype(__jmk_{i}());")
+            elif v["ctad"] or v["dims"].startswith("[]"):
+                decl = f"{v['type']} {v['ptr']} {v.get('raw') or e.item.name + v['dims']} {'=' if v['form'] == '=' else ''} "
+                user(e, v["init"], v["init_at"], f"static auto __jtf_{i}() {{ {decl}", f"; return std::type_identity<std::remove_cv_t<decltype({e.item.name})>>{{}}; }}")
+                raw(f"using __jty_{i} = typename decltype(__jtf_{i}())::type;")
+            else:
+                user(e, f"{v['type']} {v['ptr']}{v['dims']}", e.item.at, f"using __jty_{i} =")
+
+        used = {id(e) for e in self._visible(old + [e for e in body if id(e) not in new], [e for e in body if id(e) in new])}
+
+        def name_it(e: Entry):
+            v, i = e.item.var, e.id
+            const = "const" in v["type"].split() and "*" not in v["ptr"] or re.search(r"\*\s*const\s*$", v["ptr"])
+            if e.item.kind == "bind":
+                raw(f"static auto& __jsb_{i} = __jup::get<__jty_{i}>({i}); static {'const ' if const else ''}auto& {v['list']} = __jsb_{i};")
+            else:
+                raw(f"static {'const ' if const else ''}std::remove_reference_t<__jty_{i}>& {e.item.name} = __jup::get<__jty_{i}>({i});")
+
+        def construct(e: Entry):
+            v, i = e.item.var, e.id
+            if e.item.kind == "bind" or v["auto"] or "&" in v["ptr"]:
+                raw(f"static int __js_{i} = __jup::step([] {{ __jup::make<__jty_{i}>({i}, __jmk_{i}); }});")
+            elif v["dims"]:
+                user(e, v["init"] or "{}", v["init_at"], f"static int __js_{i} = __jup::step([] {{ __jty_{i} __a {'=' if v['form'] == '=' else ''}",
+                     f"; __jup::move_in(*static_cast<__jup::Stored<__jty_{i}>*>(__jup::room<__jty_{i}>({i})), __a); __jup::born<__jty_{i}>({i}); }});")
+            elif v["form"] == "=":
+                user(e, v["init"], v["init_at"], f"static int __js_{i} = __jup::step([] {{ __jup::make<__jty_{i}>({i}, []() -> std::remove_const_t<__jty_{i}> {{ return", "; }); });")
+            else:
+                user(e, v["init"] or "()", v["init_at"] if v["init"] else e.item.at,
+                     f"static int __js_{i} = __jup::step([] {{ using T = std::remove_const_t<__jty_{i}>; ::new (__jup::room<T>({i})) T", f"; __jup::born<T>({i}); }});")
+
+        def held(e: Entry):
+            if e.item.kind not in ("var", "bind"): return user(e, e.item.text, e.item.at)
+            type_of(e)
+            if id(e) in used: raw(f"static int __jck_{e.id} = __jup::step([] {{ __jup::check<__jty_{e.id}>({e.id}, \"{e.item.name}\"); }});")
+            name_it(e)
+
+        def statement(e: Entry):
+            if e.item.kind == "stmt": user(e, e.item.text, e.item.at, f"static int __jst_{e.id} = __jup::step([] {{", "; });")
+            else: user(e, e.item.text, e.item.at, f"static int __jst_{e.id} = __jup::step([] {{ __jup::show_result([&]() -> decltype(auto) {{ return (", "); }); });")
+
+        for e in old: held(e)
+        for e in body:
+            if id(e) not in new: held(e)
+            elif e.item.kind in ("var", "bind"): type_of(e), construct(e), name_it(e)
+            elif e.item.kind in ("stmt", "expr"): statement(e)
+            else: user(e, e.item.text, e.item.at)
+        # Code of earlier cells that live values may call: a lambda in a std::function, the deleter of a shared_ptr.
+        # Compiled again word for word, so FTLC gives it the same numbers, but switched off.
+        if kept: raw("static int __jidle = __jup::idle = 1;")
+        there = {id(e) for e in old} | {id(e) for e in body}
+        for e in kept:
+            mark[0] = e.seq * 100 + 100
+            if e.item.kind in ("var", "bind"):
+                if id(e) not in there: type_of(e)
+                construct(e)
+            else: statement(e)
+        raw("int main() { return __jup::failed; }")
+        return "\n".join(lines) + "\n", where
+
+    def _pos(self, e: Entry, at: int):
+        """Line and column (from 0, in bytes) of a character offset in the cell the entry came from."""
+        head = e.src[:at]
+        return head.count("\n") + 1, len(head[head.rfind("\n") + 1:].encode())
+
+    # ---- running a cell
+    def interrupt(self, *_):
+        """Stop the cell that is compiling or running. Safe from a signal handler or another thread."""
+        self.interrupted = True
+        if (c := self.compiler) is not None: c.kill()
+        try: os.write(self.wake_w, b"x")
+        except BlockingIOError: pass
+
+    def execute(self, code: str, on_output: Callable[[str, str], None] = lambda s, t: None,
+                on_display: Callable[[str, bytes], None] = lambda m, d: None, cell_id: str = "", keep: bool = True) -> Result:
+        """Run one cell. SIGINT stops it, when called on the main thread; interrupt() does from anywhere."""
+        main = threading.current_thread() is threading.main_thread()
+        self.interrupted = False
+        try: os.read(self.wake_r, 4096)
+        except BlockingIOError: pass
+        before = signal.signal(signal.SIGINT, self.interrupt) if main else None
+        try: return self._execute(code, on_output, on_display, cell_id, keep)
+        finally:
+            if main: signal.signal(signal.SIGINT, before if before is not None else signal.default_int_handler)
+
+    def _execute(self, code, on_output, on_display, cell_id, keep) -> Result:
+        t0 = time.perf_counter()
+        res = Result()
+        self.count += 1
+        cell = res.cell = f"In[{self.count}]"
+        templates = {e.item.name for e in self.entries if e.item.text.startswith("template")}
+        try:
+            items = split(code, templates)
+        except Incomplete as x:
+            res.status, res.error = "incomplete", dict(name="IncompleteCode", message=f"the cell ends inside a {x}" if str(x) != ";" else "expected ';' at the end of the cell")
+            return res
+        body, called = [], False
+        for it in items:
+            e = Entry(it, 0, cell, 0, 0, cell_id or cell)
+            e.src = code
+            e.line, e.col = self._pos(e, it.at)
+            if it.kind == "func" and it.name == "main":     # a pasted whole program: run it, keep the rest
+                it.text = re.sub(r"\bmain\b", "jup_main", it.text, count=1)
+                it.kind, it.key, called = "main", "", "()" in it.key.replace(" ", "").replace("(void)", "()")
+            self.seq += 1
+            e.seq = e.since = self.seq
+            if it.kind in ("var", "bind"): e.id, self.slots = self.slots, self.slots + 1
+            else: e.id = self.seq
+            body.append(e)
+        if any(e.item.kind == "main" for e in body):
+            args = "()" if called else "(1, __jargv)"
+            it = Item("stmt", "", 0)
+            self.seq += 1
+            e = Entry(it, self.seq, "session", 1, 0, "", self.seq)
+            e.src = ""
+            it.text = f'static char __ja[] = "a.out"; static char* __jargv[] = {{__ja, nullptr}}; if (int r = jup_main{args}) throw std::runtime_error("main returned " + std::to_string(r));'
+            body.append(e)
+
+        # What stays of the session once this cell's definitions replace older ones
+        keys, owner, names = {}, cell_id or cell, {}
+        for e in body:
+            if e.item.key and e.item.kind != "bind": keys[e.item.key] = e
+            for n in e.item.var.get("names", [e.item.name]):
+                if n: names[n] = e
+        old = []
+        for o in self.entries:
+            mine = o.owner == owner and o.item.kind in REPLACE_KINDS
+            shadow = keys.get(o.item.key)
+            on = o.item.var.get("names", [o.item.name])
+            for e in body:
+                if any(n and n in on for n in e.item.var.get("names", [e.item.name])): e.since = min(e.since, o.since)
+            if shadow or mine or any(n in names and (o.item.kind in ("var", "bind") or names[n].item.kind in ("var", "bind")) for n in on if n):
+                continue
+            old.append(o)
+        # Duplicate declarations inside one cell stay: the compiler reports them.
+        t1, kept = time.perf_counter(), self.kept_code
+        numbers = self.numbers.read_text() if self.stable and self.numbers.exists() else ""
+        while True:
+            before, steps = self._place(self._order(self._visible(old, body, kept)), body)
+            src, where = self._program(before, steps, {id(e) for e in body}, kept)
+            ok = self._compile(src, where, cell, code, res)
+            if ok or self.interrupted: break
+            # Kept code may no longer compile after a redefinition. It goes; a value that still needs it cannot be called.
+            errors = [d for d in res.diagnostics if d["severity"] == "error"]
+            bad = {d["line"] // 100 - 1 for d in errors if d["file"] == "session"} | {int(d["file"][5:]) for d in errors if (d["file"] or "").startswith("kept ")}
+            fits = [e for e in kept if e.seq not in bad]
+            if len(fits) == len(kept): break
+            kept, res.status, res.error, res.diagnostics, res.fixed_code = fits, "ok", None, [], None
+        t2 = time.perf_counter()
+        res.timing_ms = dict(prepare=round((t1 - t0) * 1e3, 2), compile=round((t2 - t1) * 1e3, 2))
+        if self.interrupted:
+            res.status, res.error, res.diagnostics = "interrupted", dict(name="Interrupted", message="stopped while compiling; the cell did not run"), []
+            return res
+        if not ok:
+            for d in res.diagnostics:
+                m = re.search(r"undeclared identifier '(\w+)'", d["message"])
+                if m and m.group(1) in self.forgotten: d["help"] = self.forgotten[m.group(1)]
+            return res
+        live = self._run(res, on_output, on_display)
+        res.timing_ms["total"] = round((time.perf_counter() - t0) * 1e3, 2)
+        if live is None: return res               # crash or interrupt: the session is as before the cell
+        if lost := sorted({e.cell for e in self.kept_code if e not in kept}):
+            res.warnings.append(f"{res.cell}: code from {', '.join(lost)} no longer compiles after this change; a std::function or pointer to a lambda made there cannot be called any more")
+        self.kept_code = kept
+        if not keep: return res
+        if self.stable: self._warn_stale_classes(numbers, self.numbers.read_text(), body, res)
+        if self.stable and self._needs_code(self.numbers.read_text()[len(numbers):], body):
+            self.kept_code = kept + [e for e in body if e.item.kind in ("var", "bind", "stmt") or e.item.kind == "expr" and not re.fullmatch(r"[\w.:\s]+", e.item.text)]
+        for e in body:
+            if e.item.kind in ("var", "bind"):
+                state = live[e.id] if e.id < len(live) else "0"
+                e_names = e.item.var.get("names", [e.item.name])
+                if state == "1":
+                    old.append(e)
+                    res.defined += e_names
+                    for n in e_names: self.forgotten.pop(n, None)
+                elif state == "2":
+                    res.not_kept += e_names
+                    for n in e_names:
+                        self.forgotten[n] = (f"'{n}' from {cell} lived only in that cell: its type holds a virtual function table, function pointer or "
+                                             "type-erased callable (std::function, std::shared_ptr, std::any), and FTLC numbers those per build")
+            elif e.item.kind in REPLACE_KINDS:
+                old.append(e)
+                if re.search(r"\{.*\bstatic\b(?!\s+(?:inline\s+)?(?:constexpr|const|consteval)\b)[^(){};]*[={;]", e.item.text, re.S):
+                    res.warnings.append(f"{cell}:{e.line}: a 'static' variable inside '{e.item.name or 'this declaration'}' starts over in every cell; use a variable of the notebook to keep its value")
+                if e.item.name: res.defined.append(e.item.name)
+        # A declaration that names a variable which was not kept would break every later cell: it goes too.
+        have = {n for e in old for n in e.item.var.get("names", [e.item.name])}
+        gone = {n for e in body if e.item.kind in ("var", "bind") for n in e.item.var.get("names", [e.item.name])} - have
+        while gone:
+            lost = [e for e in old if e.owner == owner and e.item.kind != "pre" and gone & (e.item.ids - {e.item.name})]
+            if not lost: break
+            old = [e for e in old if e not in lost]
+            for e in lost:
+                for n in e.item.var.get("names", [e.item.name]):
+                    if n:
+                        self.forgotten[n] = f"'{n}' from {cell} was dropped because it uses {', '.join(sorted(gone & e.item.ids))}, which was not kept"
+                        res.not_kept.append(n)
+                        if n in res.defined: res.defined.remove(n)
+            gone = {n for e in lost for n in e.item.var.get("names", [e.item.name]) if n}
+        self.entries = old
+        return res
+
+    def _warn_stale_classes(self, before: str, after: str, body: list[Entry], res: Result):
+        """A class with virtual functions whose layout changed has a new number. Objects of the old one may live on behind
+        a base pointer, where no type check sees them. Using one, or deleting it, makes ftlc stop the program."""
+        def named(text):
+            out = {}
+            for line in text.splitlines():
+                n, kind, *rest = line.split(" ", 4)
+                if kind == "class" and len(rest) == 3: out.setdefault((rest[1], rest[2]), set()).add(n)
+            return out
+        old, new = named(before), named(after)
+        mine = {e.item.name for e in body if e.item.kind == "decl"}
+        for key, numbers in new.items():
+            if key in old and numbers > old[key] and re.sub(r"<.*", "", key[0]) in mine:
+                self.stale_classes.append(key[0])
+                res.warnings.append(f"{res.cell}: '{key[0]}' changed and has virtual functions: old '{key[0]}' objects held through a base pointer cannot be used or deleted any more; run the cell that defines the variable holding them again")
+
+    def _needs_code(self, added: str, body: list[Entry]) -> bool:
+        """Did this cell's statements create something callable that its declarations do not contain?"""
+        named = {e.item.name for e in body} | {"main.statics", "__ftl_fflush_all"}
+        for line in added.splitlines():
+            if line.split(" ", 1)[1] in self.common: continue
+            kind, name = line.split(" ", 2)[1], line.split(" ", 3)[2:]
+            name = " ".join(name)
+            if kind == "callable": return True
+            if kind == "class" and (" of " in name or "<" in name): return True
+            if kind == "function" and name.split("(")[0].split("::")[-1] not in named: return True
+        return False
+
+    def _compile(self, src, where, cell, code, res: Result) -> bool:
+        path, self.exe = self.dir / "cell.cpp", self.dir / "cell"
+        path.write_text(src)
+        pie = ["-pie"] if sys.platform == "linux" else []        # the Linux loader needs it; macOS programs always are
+        same = [f"-fnumber-file={self.numbers}", "-DJUP_STABLE_NUMBERS"] if self.stable else []
+        p = self.compiler = subprocess.Popen([self.ftlc, *self.flags, *pie, *same, "-I", str(HERE), "--diagnostics-format=json", str(path), "-o", str(self.exe)],
+                                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
+        if self.interrupted: p.kill()                             # it came before there was a process to stop
+        _, stderr = p.communicate()
+        self.compiler = None
+        other, edits = [], []
+        for line in stderr.splitlines():
+            try: d = json.loads(line)
+            except ValueError: d = None
+            if not isinstance(d, dict) or "message" not in d:
+                if not line.startswith("experimental:"): other.append(line)
+                continue
+            mine = d.get("file") == cell
+            if d["severity"] != "error" and not mine: continue
+            for f in d.get("fixits", []):
+                spot = where.get(f["line"]) if f.get("file") == str(path) else None
+                f["file"], f["line"] = spot if spot else (f.get("file"), f["line"])
+                if spot and spot[0] == cell and f.get("applies") and f.get("edit") == "replace-span": edits.append(f)
+            res.diagnostics.append(d)
+        if edits: res.fixed_code = apply_fixits(code, edits)
+        if p.returncode == 0: return True
+        errors = [d for d in res.diagnostics if d["severity"] == "error"]
+        if p.returncode == 1 and errors:
+            res.status, res.error = "compile_error", dict(name="CompileError", message=errors[0]["message"])
+        else:
+            res.status = "internal"
+            res.error = dict(name="FTLCInternalError" if p.returncode == 4 else "FTLCError", message=f"ftlc exit code {p.returncode}\n" + "\n".join(other[-20:]))
+        return False
+
+    def _drain(self, on_output):
+        for fd, name in ((self.out_r, "stdout"), (self.err_r, "stderr")):
+            while True:
+                try: data = os.read(fd, 1 << 16)
+                except BlockingIOError: break
+                if not data: break
+                on_output(name, self._decode(name, data))
+
+    def _decode(self, name, data: bytes) -> str:
+        if not hasattr(self, "_dec"): self._dec = {n: codecs.getincrementaldecoder("utf-8")("replace") for n in ("stdout", "stderr")}
+        return self._dec[name].decode(data)
+
+    def _frames(self):
+        while (n := self.buf.find(b"\n")) >= 0:
+            ev, a, b = self.buf[:n].split()
+            end = n + 1 + int(a) + int(b)
+            if len(self.buf) < end: return
+            x, y = self.buf[n + 1:n + 1 + int(a)], self.buf[n + 1 + int(a):end]
+            self.buf = self.buf[end:]
+            yield ev.decode(), x, y
+
+    def _run(self, res: Result, on_output, on_display) -> str | None:
+        """Load and run the compiled cell. Returns the slot states, or None if the session was rolled back."""
+        self.ctl.sendall(f"{self.slots} {self.exe}\n".encode())
+        started = False
+        while True:
+            if self.interrupted and started:
+                os.kill(self.pid, signal.SIGKILL)
+                started = False
+            ready, _, _ = select.select([self.ctl, self.out_r, self.err_r] + ([] if self.interrupted else [self.wake_r]), [], [])
+            if self.out_r in ready or self.err_r in ready: self._drain(on_output)
+            if self.ctl not in ready: continue
+            data = self.ctl.recv(1 << 20)
+            if not data:                          # no snapshot to return to (the session had threads)
+                self._drain(on_output)
+                res.status = "interrupted" if self.interrupted else "crash"
+                res.error = dict(name="Interrupted" if self.interrupted else "Crash", message="the session had running threads, so no snapshot existed: all state was lost")
+                self.reset()
+                return None
+            self.buf += data
+            for ev, a, b in self._frames():
+                if ev == "start":
+                    pid, snap = a.split()
+                    self.pid, started = int(pid), True
+                elif ev == "display":
+                    self._drain(on_output)
+                    try: on_display(a.decode(), b)
+                    finally: self.ctl.sendall(b"k")
+                elif ev == "error":
+                    res.status, res.error = "runtime_error", dict(name=a.decode(errors="replace"), message=b.decode(errors="replace"))
+                elif ev == "crash":
+                    self._drain(on_output)
+                    sig = int(a)
+                    res.rolled_back = True
+                    if self.interrupted: res.status, res.error = "interrupted", dict(name="Interrupted", message="the cell was stopped; the session is as it was before it")
+                    else:
+                        what = signal.Signals(sig).name if sig > 0 else f"exit {-sig}"
+                        hint = ""
+                        if what == "SIGABRT" and self.stale_classes:
+                            hint = f". If it used or deleted an old object of a changed class ({', '.join(dict.fromkeys(self.stale_classes))}), run the cell that defines the variable holding it again"
+                        elif self.stable and self.kept_code:
+                            hint = ". If it called a kept std::function, pointer or shared_ptr, the code behind it may have been redefined since"
+                        res.status, res.error = "crash", dict(name=what, message="the cell crashed; the session is as it was before it" + hint)
+                    return None
+                elif ev == "done":
+                    self._drain(on_output)
+                    code, load, run, _ = a.split()
+                    res.timing_ms.update(load=float(load), run=float(run))
+                    if int(code) and res.status == "ok": res.status, res.error = "runtime_error", dict(name="Exit", message=f"the cell exited with code {int(code)}")
+                    return b.decode()
+
+    # ---- for front ends
+    def names(self) -> list[str]:
+        return sorted({n for e in self.entries for n in e.item.var.get("names", [e.item.name]) if n})
+
+    def inspect_state(self) -> dict[str, str]:
+        """Every live variable's value, as ftl::debug prints it."""
+        out: dict[str, str] = {}
+        names = [n for e in self.entries if e.item.kind in ("var", "bind") for n in e.item.var.get("names", [e.item.name])]
+        while names:
+            code = "\n".join(f'jup::display("{n}", ftl::debug_string({n}));' for n in names)
+            r = self.execute(code, on_display=lambda m, d: out.__setitem__(m, d.decode(errors="replace")), keep=False)
+            self.count -= 1
+            stale = re.match(r"'(\w+)' was created", r.error["message"]) if r.error else None
+            if not stale: break
+            out[stale.group(1)] = "<stale: its type was redefined>"
+            names.remove(stale.group(1))
+        return out
+
+    def is_complete(self, code: str) -> str:
+        try: split(code)
+        except Incomplete: return "incomplete"
+        return "complete"
+
+
+def apply_fixits(code: str, edits: list[dict]) -> str:
+    lines = [l.encode() for l in code.split("\n")]
+    done = set()
+    for f in sorted(edits, key=lambda f: (f["line"], f["col"]), reverse=True):
+        k = (f["line"], f["col"])
+        if k in done or not 0 < f["line"] <= len(lines): continue
+        done.add(k)
+        l, c = lines[f["line"] - 1], f["col"] - 1
+        lines[f["line"] - 1] = l[:c] + f["text"].encode() + l[c + f["len"]:]
+    return "\n".join(l.decode(errors="replace") for l in lines)

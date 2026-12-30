@@ -1,0 +1,21 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ftlc-kernel"
+version = "0.1.0"
+description = "Interactive C++23 sessions on the FTLC compiler: a Jupyter kernel and a JSON interface for agents"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = ["ipykernel>=6.29"]
+
+[project.optional-dependencies]
+test = ["pytest", "pytest-xdist", "jupyter_client"]
+
+[tool.pytest.ini_options]
+addopts = "-n 6 --dist loadfile"
+
+[project.scripts]
+ftlc-kernel = "ftlc_kernel.__main__:main"
