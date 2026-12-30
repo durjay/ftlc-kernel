@@ -1,10 +1,12 @@
-"""The process where cells in SQL, JavaScript and Lua run: python -m ftlc_kernel.worker <socket> <pid of the engine>
+"""The process where cells in SQL, JavaScript, Lua and Python run: python -m ftlc_kernel.worker <socket> <pid of the engine>
 
 It works like runner.c. Each cell runs in a fork. The parent keeps the state from before the cell; if the cell crashes, is killed, or
 was a trial, the parent goes on. Otherwise the child becomes the session and the parent leaves.
+
+Python cells have a second process (`direct`) that forks only for trials: on macOS numpy and urllib crash in a fork, and threads end with it.
 """
 from __future__ import annotations
-import json, os, re, select, sqlite3, sys, time, traceback
+import json, os, re, select, signal, sqlite3, sys, threading, time, traceback
 from array import array
 from multiprocessing.connection import Connection
 from pathlib import Path
@@ -258,11 +260,18 @@ class Lua(Pictures):
     def finish(self): self.forget()
 
 
+def start(language, send):
+    return dict(sql=Sql, js=Js, lua=Lua)[language](send)
+
+
 def cell(conn: Connection, engines: dict, q: dict):
     def send(*m): conn.send(m)
     t0 = time.perf_counter()
     try:
-        if q["language"] not in engines: engines[q["language"]] = dict(sql=Sql, js=Js, lua=Lua)[q["language"]](send)
+        if q["language"] == "tables":                                       # for Python, which is another process
+            rows = {n: engines["sql"].rows(n) for n in q["names"]} if "sql" in engines else {}
+            return send("done", 0, {n: json.dumps(r, default=lambda b: b.decode(errors="replace")) for n, r in rows.items() if r is not None}, [], "")
+        if q["language"] not in engines: engines[q["language"]] = start(q["language"], send)
         e = engines[q["language"]]
         e.send = send
         if q["language"] != "sql" and (sql := engines.get("sql")):         # its tables, by name; C++ variables go first
@@ -284,9 +293,32 @@ def main():
         try: os.kill(engine, 0)
         except ProcessLookupError: return False
         return True
+    direct = sys.argv[3:] == ["direct"]
+    if direct:
+        from ftlc_kernel.pycell import Py
+        engines["py"], busy = Py(None), False
+
+        def stop(*_):
+            if busy: raise KeyboardInterrupt
+        signal.signal(signal.SIGINT, stop)
+
+        def watch():
+            while alive(): time.sleep(1)
+            os._exit(0)
+        threading.Thread(target=watch, daemon=True).start()
     while True:
         try: q = conn.recv()
         except (EOFError, OSError): os._exit(0)
+        if direct and not q["trial"]:
+            try:
+                conn.send(("start", os.getpid()))
+                busy = True
+                try: cell(conn, engines, q)
+                except KeyboardInterrupt: conn.send(("error", "KeyboardInterrupt", ""))
+                finally: busy = False
+                if not conn.recv(): conn.send(("gone", 0))
+            except (EOFError, OSError): os._exit(0)
+            continue
         good_r, good_w = os.pipe()
         if child := os.fork():
             os.close(good_w)
@@ -310,4 +342,6 @@ def main():
         os.close(good_w)
 
 
-if __name__ == "__main__": main()
+if __name__ == "__main__":
+    from ftlc_kernel.worker import main as run             # under its own name, so that pycell.py finds the same classes and __main__ is free
+    run()

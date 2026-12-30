@@ -69,7 +69,7 @@ Starting a new binary instead of loading it would add about 100 ms per cell on m
 each cell like the runner does, so a crash, an interrupt or a trial leaves it as it was. A cell takes about 1 ms, or 25 ms if it reads C++
 variables, because reading them compiles a small program. 100,000 structs take about 100 ms.
 
-C++ is the hub: the languages do not see each other's variables, but JavaScript and Lua can read the tables of SQL. A `%%sql` cell that runs again
+C++ is the hub: the languages do not see each other's variables, but JavaScript, Lua and Python can read the tables of SQL. A `%%sql` cell that runs again
 first drops the tables it made. `%%c` cells are programs of their own, compiled by FTLC as C.
 
 - **Reading.** The engine looks for names of C++ variables in the cell and sends those as JSON. The names and types of struct fields come
@@ -83,6 +83,11 @@ first drops the tables it made. `%%c` cells are programs of their own, compiled 
 - JavaScript has no browser or Node functions: no `fetch`, timers or modules. `let`, `const` and `class` at the top of a cell act like `var`, so a
   cell can run again. Whole numbers above 2^53 from C++ are rounded there.
 - C++ functions cannot be called from the other languages.
+
+**Python** (`%%py`) runs in a process of its own that does not fork, because on macOS numpy's matrix functions and `urllib` crash in a fork. So it behaves
+like any Python kernel: interrupting raises `KeyboardInterrupt` and keeps the variables, and a crash loses those of Python but not of C++. If the cell
+does not stop within two seconds, the process is ended. Trials do fork; if a library cannot take that, the trial says so and nothing is lost.
+Structs arrive as dicts that also allow `row.hour`. Lists, dicts, dataclasses, numpy arrays and data frames can become C++ variables.
 
 ## Names without std::
 
@@ -98,8 +103,8 @@ notebook, each once per change. While a cell does not compile, its last good out
 - **Changes to other cells.** `v.push_back(3)` must not run once per key. Before an automatic run, the kernel compiles the cell with the variables of
   other cells `const`, about 8 ms, only for cells that reach such variables. If that fails, the run is a trial: its output shows, and its effect
   is dropped. When the cell that defines `v` has run since, the change is made, once.
-- FTLC 0.5 accepts `std::sort` and some other algorithms on `const` data, so calls of those are looked for by name.
-- **Not seen:** changes through a pointer, and in JavaScript and Lua changes to variables of other cells.
+- FTLC 0.5 accepts `std::fill`, `std::copy` and some other algorithms on `const` data, so calls of those are looked for by name.
+- **Not seen:** changes through a pointer, and in JavaScript, Lua and Python changes to variables of other cells.
 - Files, the network and other programs are not undone. That is why Live is off until switched on; the notebook remembers it.
 - A run nobody asked for is stopped after 5 seconds.
 - Which cells use a name goes by the words in them, so a word in a comment can cause a run too many.

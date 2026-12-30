@@ -48,7 +48,7 @@ def qualify(text: str, name: str, space: str) -> str:
     return re.sub(rf"(?<![\w.:])(?<!->){name}\b", f"{space}::{name}", re.sub(r"\s+::\s*", "::", text))
 
 
-# FTLC 0.5 lets these write through const iterators: std::sort on a const vector compiles, and sorts it.
+# FTLC lets some of these write through const iterators: std::fill on a const vector compiles, and fills it. Before 0.5.8, std::sort did too.
 WRITES = re.compile(r"\b(sort|stable_sort|partial_sort|reverse|fill|fill_n|iota|generate|generate_n|replace|replace_if|remove|remove_if|unique|make_heap|push_heap|pop_heap|sort_heap)\s*\(")
 WRITES_LAST = re.compile(r"\b(copy|copy_n|copy_if|copy_backward|move|move_backward|transform|partial_sum|inclusive_scan|exclusive_scan|adjacent_difference|merge|replace_copy|reverse_copy)\s*\(")
 

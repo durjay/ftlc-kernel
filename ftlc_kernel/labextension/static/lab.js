@@ -82,7 +82,7 @@
     let drag = null;
 
     // Cells in another language get its colors.
-    const CPP = "text/x-c++src", MIME = { sql: "text/x-sql", js: "text/javascript", javascript: "text/javascript", lua: "text/x-lua", c: "text/x-csrc" };
+    const CPP = "text/x-c++src", MIME = { sql: "text/x-sql", js: "text/javascript", javascript: "text/javascript", lua: "text/x-lua", c: "text/x-csrc", py: "text/x-python", python: "text/x-python" };
     const color = panel => {
       if (!isOurs(panel.sessionContext.session?.kernel, () => color(panel)) || panel.isDisposed) return;
       for (const { model } of panel.content.widgets) {

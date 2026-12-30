@@ -81,6 +81,7 @@ class Session:
         self.proc = None
         self.compiler = None
         self.worker: languages.Worker | None = None      # where SQL, JavaScript and Lua run; started when needed
+        self.python: languages.Worker | None = None      # where Python runs
         self.interrupted = False
         self.wake_r, self.wake_w = os.pipe()
         os.set_blocking(self.wake_r, False), os.set_blocking(self.wake_w, False)
@@ -126,8 +127,9 @@ class Session:
         self.ctl, self.buf, self.pid, self.snapshot = ours, bytearray(), self.proc.pid, True
 
     def _stop(self):
-        if self.worker: self.worker.close()
-        self.worker = None
+        for w in (self.worker, self.python):
+            if w: w.close()
+        self.worker = self.python = None
         if self.proc is None: return
         self.ctl.close()
         for p in {self.pid, self.proc.pid}:
@@ -368,7 +370,7 @@ class Session:
             if main: signal.signal(signal.SIGINT, before if before is not None else signal.default_int_handler)
 
     def _other_language(self, magic, code, on_output, on_display, on_rich, cell_id, trial) -> Result:
-        """A cell that starts with %%sql, %%js or %%lua."""
+        """A cell that starts with %%sql, %%js, %%lua or %%py."""
         if magic.group(1) == "c" and not magic.group(2).strip(): return self._c("\n" * magic.group(0).count("\n") + code, on_output, on_display, trial)
         t0 = time.perf_counter()
         self.count += 1
@@ -378,7 +380,7 @@ class Session:
             res.status, res.error = status, dict(name=name, message=message)
             return res
         language, target = languages.NAMES.get(magic.group(1)), magic.group(2).strip()
-        if not language: return failed("UnknownLanguage", f"unknown language %%{magic.group(1)}; there are %%c, %%sql, %%js and %%lua, and cells without one are C++")
+        if not language: return failed("UnknownLanguage", f"unknown language %%{magic.group(1)}; there are %%c, %%sql, %%js, %%lua and %%py, and cells without one are C++")
         if target and (not re.fullmatch(r"[A-Za-z_]\w*", target) or target in languages.KEYWORDS):
             return failed("BadName", f"'{target}' cannot be the name of a C++ variable; after %%{magic.group(1)} comes the variable that takes the result, or nothing")
         live = {n for e in self.entries if e.item.kind in ("var", "bind") for n in e.item.var.get("names", [e.item.name])}
@@ -395,28 +397,41 @@ class Session:
             if got.status != "ok":
                 got.cell, got.diagnostics = res.cell, []
                 return got
-        if not self.worker: self.worker = languages.Worker()
+        python = language == "py"
+        if python and not self.python: self.python = languages.Worker(direct=True)
+        if not python and not self.worker: self.worker = languages.Worker()
+        worker = self.python if python else self.worker
 
         def message(kind, *a):
             if kind == "out": on_output(*a)
             elif kind == "result": on_display("text/plain;result", a[0].encode(errors="replace"))
             elif kind == "table": on_rich(languages.Table(*a))
+            elif kind == "bundle": on_rich(languages.Bundle(*a))
             else: on_display(*a)
-        request = dict(language=language, code=code, tables=tables, values=values, wanted=bool(target), names=sorted(languages.words(code)), cell=cell_id)
-        try: end = self.worker.run(request, self.wake_r, lambda: self.interrupted, message)
+        request = dict(language=language, code=code, tables=tables, values=values, wanted=bool(target), names=sorted(languages.words(code)), cell=cell_id, trial=trial)
+        try:
+            if python and self.worker:                   # the tables of SQL, by name; C++ variables go first
+                got = self.worker.run(dict(language="tables", names=[n for n in request["names"] if n not in values]), self.wake_r, lambda: False, message)
+                self.worker.end(True)
+                if got[0] == "done": request["values"] = got[2] | values
+            end = worker.run(request, self.wake_r, lambda: self.interrupted, message)
         except (EOFError, OSError):
-            self.worker.close()
-            self.worker = None
+            worker.close()
+            if python: self.python = None
+            else: self.worker = None
+            if self.interrupted: return failed("Interrupted", f"the cell did not stop when asked, so its process was ended; the variables of {languages.TITLE[language]} are lost", "interrupted")
             return failed("Crash", f"the process for {languages.TITLE[language]} ended; its variables are lost, those of C++ are not", "crash")
         if end[0] == "gone":
             res.rolled_back = True
             if self.interrupted: return failed("Interrupted", "the cell was stopped; the session is as it was before it", "interrupted")
+            if python: return failed("NoTrial", "a library in this session does not work in a trial run; run the cell to see its result", "crash")
             return failed("Crash", f"the {languages.TITLE[language]} cell ended the process ({f"signal {-end[1]}" if end[1] < 0 else f"exit code {end[1]}"}); the session is as it was before it", "crash")
         keep = False
         try:
             if end[0] == "error":
                 keep = not trial                 # like C++: what ran before the error stays
-                failed(end[1], end[2])
+                if self.interrupted: failed("Interrupted", "the cell was stopped; what it did before stays", "interrupted")
+                else: failed(end[1], end[2])
             else:
                 res.timing_ms["run"] = round(end[1], 2)
                 res.made = end[3]
@@ -440,7 +455,7 @@ class Session:
                     res.defined, res.warnings = got.defined, res.warnings + got.warnings
                 keep = not trial
         except ValueError as e: failed("NoCppType", str(e))
-        finally: self.worker.end(keep)
+        finally: worker.end(keep)
         res.timing_ms["total"] = round((time.perf_counter() - t0) * 1e3, 2)
         return res
 

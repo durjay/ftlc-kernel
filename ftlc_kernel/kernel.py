@@ -100,7 +100,7 @@ class FtlcKernel(Kernel):
         elif words[0] == "%vars":
             self._text("stdout", "".join(f"{k} = {v}\n" for k, v in s.inspect_state().items()))
         else:
-            msg = f"unknown magic {words[0]}; there are %vars, %flags [options], %reset, and %%c, %%sql, %%js, %%lua at the start of a cell"
+            msg = f"unknown magic {words[0]}; there are %vars, %flags [options], %reset, and %%c, %%sql, %%js, %%lua, %%py at the start of a cell"
             err = dict(ename="UnknownMagic", evalue=msg, traceback=[msg])
             self.send_response(self.iopub_socket, "error", err)
             return dict(err, status="error", execution_count=self.execution_count)

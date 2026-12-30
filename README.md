@@ -25,9 +25,9 @@ classes with virtual functions last one cell. Choose the compiler with `ftlc-ker
 - `%vars` lists live variables, `%flags -O3` sets compiler options, `%reset` starts over.
 - Names of the standard library work without `std::` and without an include: `vector<int> v; sort(v.begin(), v.end());`
 
-## SQL, JavaScript, Lua and C
+## SQL, JavaScript, Lua, Python and C
 
-A cell that starts with `%%sql`, `%%js` or `%%lua` is in that language and reads the C++ variables it names. A name after it stores the
+A cell that starts with `%%sql`, `%%js`, `%%lua` or `%%py` is in that language and reads the C++ variables it names. A name after it stores the
 result in a C++ variable with a matching type:
 
 ```cpp
@@ -44,7 +44,8 @@ means[0].mean      // means is a std::vector<means_row>
 ```
 
 SQL is SQLite and always there; JavaScript (QuickJS) and Lua 5.4 come with the `languages` extra. Each keeps its own tables and variables
-between cells. `plot` and `bars` work in JavaScript and Lua too, and both see SQL tables by name.
+between cells. `plot` and `bars` work in JavaScript, Lua and Python too, and all three see SQL tables by name.
+Python is the one the kernel runs on, with the packages installed there; data frames and matplotlib figures show as usual.
 `%%c` compiles a C program, or just statements, with FTLC; it shares nothing with other cells. [Details](docs/design.md#other-languages)
 
 ## Agents

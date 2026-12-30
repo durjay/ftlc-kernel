@@ -1,16 +1,16 @@
-"""Cells in SQL, JavaScript and Lua: `%%sql`, `%%js`, `%%lua`, each with an optional C++ variable that takes the result.
+"""Cells in SQL, JavaScript, Lua and Python: `%%sql`, `%%js`, `%%lua`, `%%py`, each with an optional C++ variable that takes the result.
 
 C++ is the hub. A cell reads the C++ variables it names (share.hpp sends them as JSON), runs in worker.py, and its result can become
 a C++ variable whose type follows from the values.
 """
 from __future__ import annotations
-import html, os, re, select, signal, socket, struct, subprocess, sys
+import html, os, re, select, signal, socket, struct, subprocess, sys, time
 from dataclasses import dataclass
 from multiprocessing.connection import Connection
 
 MAGIC = re.compile(r"\s*%%(\w+)[ \t]*([^\n]*)(\n|$)")
-NAMES = {"sql": "sql", "js": "js", "javascript": "js", "lua": "lua"}
-TITLE = {"sql": "SQL", "js": "JavaScript", "lua": "Lua"}
+NAMES = {"sql": "sql", "js": "js", "javascript": "js", "lua": "lua", "py": "py", "python": "py"}
+TITLE = {"sql": "SQL", "js": "JavaScript", "lua": "Lua", "py": "Python"}
 MIME = "application/x-jup-share"
 KEYWORDS = set("""alignas alignof and and_eq asm auto bitand bitor bool break case catch char char8_t char16_t char32_t class compl concept const
 consteval constexpr constinit const_cast continue co_await co_return co_yield decltype default delete do double dynamic_cast else enum explicit
@@ -50,6 +50,13 @@ class Table:
         return "\n".join([line(self.columns), "  ".join("-" * w for w in wide), *map(line, rows), f"({self._rest(len(rows))})"])
 
     def bundle(self) -> dict: return {"text/html": self.html(), "text/plain": self.text()}
+
+
+class Bundle:
+    """A value of Python that knows how to show itself, such as a data frame."""
+    def __init__(self, kinds: dict): self.kinds = kinds
+    def text(self) -> str: return self.kinds["text/plain"]
+    def bundle(self) -> dict: return self.kinds
 
 
 # ---- values as C++
@@ -139,22 +146,28 @@ def as_cpp(name: str, value) -> tuple[str, bytes]:
 # ---- the process
 class Worker:
     """The engine's end of worker.py."""
-    def __init__(self):
+    def __init__(self, direct: bool = False):
+        self.direct = direct                       # for Python: no fork, except for trials
         ours, theirs = socket.socketpair()
-        self.proc = subprocess.Popen([sys.executable, "-m", "ftlc_kernel.worker", str(theirs.fileno()), str(os.getpid())], pass_fds=[theirs.fileno()],
-                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, start_new_session=True)
+        self.proc = subprocess.Popen([sys.executable, "-m", "ftlc_kernel.worker", str(theirs.fileno()), str(os.getpid()), *["direct"] * direct], pass_fds=[theirs.fileno()],
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, start_new_session=True,
+                                     # Python cells: figures become pictures; macOS lets libraries that were loaded before a fork go on after it
+                                     env=dict(os.environ, MPLBACKEND="Agg", OBJC_DISABLE_INITIALIZE_FORK_SAFETY="YES"))
         theirs.close()
         self.conn, self.pid = Connection(ours.detach()), self.proc.pid
 
     def run(self, request: dict, wake: int, stopped, on_message):
         """Runs a cell up to its end. Returns (time, value), or a pair of name and message; then the caller ends it with keep()."""
         self.conn.send(request)
-        started = False
+        started, asked = False, None
         while True:
             if stopped() and started:
-                os.kill(self.pid, signal.SIGKILL)
-                started = False
-            ready = select.select([self.conn] + ([] if stopped() else [wake]), [], [])[0]
+                gentle = self.direct and not request["trial"] and not asked          # KeyboardInterrupt first, and two seconds to obey
+                if gentle: asked = time.monotonic()
+                if gentle or not asked or time.monotonic() > asked + 2:
+                    os.kill(self.pid, signal.SIGINT if gentle else signal.SIGKILL)
+                    started = gentle
+            ready = select.select([self.conn] + ([] if stopped() else [wake]), [], [], 0.2 if asked and started else None)[0]
             if self.conn not in ready: continue
             m = self.conn.recv()
             if m[0] == "start": self.pid, started = m[1], True
