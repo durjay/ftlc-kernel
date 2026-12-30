@@ -6,7 +6,7 @@
 //
 // Every cell runs in a fork of the session. The parent keeps the state from before the cell; if the cell
 // crashes or is killed (interrupt), the parent carries on and the session is unchanged. On success the child
-// becomes the session and the parent leaves.
+// becomes the session and the parent leaves. After a trial ("?" in front of the request) the child always leaves.
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <poll.h>
@@ -86,12 +86,11 @@ CALLBACK void api_display(const char* mime, long nm, const char* data, long nd) 
 }
 CALLBACK void api_error(const char* name, long nn, const char* what, long nw) { frame("error", name, (size_t)nn, what, (size_t)nw); }
 
-static void run(const char* path, int slots) {
+static void run(const char* path, int slots, const char* err) {
     char msg[96];
-    const char* err = 0;
     cell_code = 0;
     double t0 = now();
-    entry_fn go = load(path, &err);
+    entry_fn go = err ? 0 : load(path, &err);
     double t1 = now();
     if (go) enter(go, path);
     else {
@@ -145,9 +144,11 @@ int main(int argc, char** argv) {
         }
         int k = snprintf(pid, sizeof pid, "%d %d", getpid(), snapshot && child == 0);
         frame("start", pid, (size_t)k, "", 0);
+        int trial = line[0] == '?';
         char* path = line;
-        long slots = strtol(line, &path, 10);  // "<slots> <path>"
-        run(path + 1, slots < SLOTS ? (int)slots : SLOTS);
+        long slots = strtol(line + trial, &path, 10);  // "<slots> <path>"
+        run(path + 1, slots < SLOTS ? (int)slots : SLOTS, trial && !snapshot ? "a trial cannot be undone while the session has running threads" : 0);
+        if (trial && snapshot) raw_exit(0);
         if (snapshot) close(ok[0]), b = 1, raw_write(ok[1], &b, 1), close(ok[1]);
     }
 }

@@ -4,7 +4,7 @@ import math
 from array import array
 
 MIME = "application/x-jup-plot"
-WIDTH, HEIGHT, TOP, BOTTOM, RIGHT = 720, 300, 26, 28, 16
+WIDTH, HEIGHT, TOP, BOTTOM, RIGHT = 640, 280, 26, 28, 16
 # A notebook shows SVG as an image that cannot know the theme, so these colors have to be readable on white and on black.
 BLUE, INK, LINE = "#338ced", "#7a7a7a", "#808080"
 FONT = "system-ui, -apple-system, 'Segoe UI', sans-serif"

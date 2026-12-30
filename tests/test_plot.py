@@ -62,6 +62,9 @@ def test_the_curve_before(run):
     assert run("plot([](double x) { return x * 2; })", "c").before is a       # nothing changed
     assert run("plot([](double x) { return x * 2; }, 0, 5)", "c").before is None
     assert run("plot([](double x) { return x; }, 0, 5)", "other").before is None
+    trials = []
+    for k in (3, 4): run.session.execute(f"plot([](double x) {{ return x * {k}; }}, 0, 5)", cell_id="c", on_plot=trials.append, trial=True)
+    assert [p.before.points[-1] for p in trials] == [(5, 10)] * 2             # both against the last real run
     run.session.reset()
     assert run("plot([](double x) { return x; }, 0, 5)", "c").before is None
 

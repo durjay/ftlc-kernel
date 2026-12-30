@@ -7,7 +7,7 @@ Runs on Apple silicon macOS and x86-64 Linux, with FTLC 0.5.5 and a C compiler (
 
 ```sh
 uv venv -p 3.12 && uv pip install -e '.[test]' jupyterlab
-.venv/bin/ftlc-kernel install          # adds the "C++23 (FTLC)" kernel for your user
+.venv/bin/ftlc-kernel install          # adds the "C++23 (FTLC)" kernel and its JupyterLab extension for your user
 .venv/bin/jupyter lab
 ```
 
@@ -16,6 +16,7 @@ classes with virtual functions last one cell. Choose the compiler with `ftlc-ker
 
 - End a cell with an expression without `;` to see its value. `jup::html`, `jup::svg`, `jup::markdown`, `jup::json` and `jup::display(mime, data)` show rich output.
 - `plot(f, from, to)` draws a function, `plot(ys)` and `plot(xs, ys)` draw data. Change the cell and run it again to see the curve before in grey.
+- In JupyterLab, drag a number in a cell that shows a plot, and the plot follows. With Alt, this works in every cell. Escape undoes it.
 - Tab after `.` or `->` lists members, also of local variables in the cell you are typing.
 - `%vars` lists live variables, `%flags -O3` sets compiler options, `%reset` starts over.
 - `<ftl/debug.h>`, `<string>`, `<vector>`, `<memory>` and `<iostream>` need no include.
@@ -36,7 +37,7 @@ Cells run with your full rights: use a [sandbox](docs/design.md#sandbox) for an 
 ## Tests
 
 ```sh
-.venv/bin/python -m pytest tests     # about 8 s
+.venv/bin/python -m pytest tests     # about 15 s; one part needs Chrome and is skipped without it
 .venv/bin/python bench/latency.py    # about 30 s
 ```
 

@@ -302,9 +302,9 @@ class Session:
 
     def execute(self, code: str, on_output: Callable[[str, str], None] = lambda s, t: None,
                 on_display: Callable[[str, bytes], None] = lambda m, d: None, cell_id: str = "", keep: bool = True,
-                on_plot: Callable[[plot.Plot], None] | None = None) -> Result:
+                on_plot: Callable[[plot.Plot], None] | None = None, trial: bool = False) -> Result:
         """Run one cell. SIGINT stops it, when called on the main thread; interrupt() does from anywhere.
-        A plot goes to on_plot, or as SVG to on_display."""
+        A plot goes to on_plot, or as SVG to on_display. A trial runs the cell and then puts the session back as it was."""
         main = threading.current_thread() is threading.main_thread()
         self.interrupted = False
         try: os.read(self.wake_r, 4096)
@@ -314,13 +314,17 @@ class Session:
         def show(mime, data):
             nonlocal drawn
             if not mime.startswith(plot.MIME): return on_display(mime, data)
-            past = self.plots.setdefault(cell_id, []) if cell_id else []
+            past = (self.plots.get(cell_id, []) if trial else self.plots.setdefault(cell_id, [])) if cell_id else []
             p = plot.Plot(mime, data, past[drawn] if drawn < len(past) else None)
-            past[drawn:drawn + 1] = [p]
+            if not trial: past[drawn:drawn + 1] = [p]
             drawn += 1
             on_plot(p) if on_plot else on_display("image/svg+xml", p.svg().encode())
-        try: return self._execute(code, on_output, show, cell_id, keep)
+        was = self.count, self.seq, self.slots, self.numbers.read_bytes() if trial and self.numbers.exists() else None
+        try: return self._execute(code, on_output, show, cell_id, keep, trial)
         finally:
+            if trial:
+                self.count, self.seq, self.slots, numbers = was
+                if numbers is not None: self.numbers.write_bytes(numbers)
             if main: signal.signal(signal.SIGINT, before if before is not None else signal.default_int_handler)
 
     def _read(self, code: str, cell: str, owner: str) -> list[Entry]:
@@ -370,7 +374,7 @@ class Session:
             old.append(o)
         return old
 
-    def _execute(self, code, on_output, on_display, cell_id, keep) -> Result:
+    def _execute(self, code, on_output, on_display, cell_id, keep, trial) -> Result:
         t0 = time.perf_counter()
         res = Result()
         self.count += 1
@@ -410,9 +414,9 @@ class Session:
                 m = re.search(r"undeclared identifier '(\w+)'", d["message"])
                 if m and m.group(1) in self.forgotten: d["help"] = self.forgotten[m.group(1)]
             return res
-        live = self._run(res, on_output, on_display)
+        live = self._run(res, on_output, on_display, trial)
         res.timing_ms["total"] = round((time.perf_counter() - t0) * 1e3, 2)
-        if live is None: return res               # crash or interrupt: the session is as before the cell
+        if live is None or trial: return res      # crash, interrupt or trial: the session is as before the cell
         if lost := sorted({e.cell for e in self.kept_code if e not in kept}):
             res.warnings.append(f"{res.cell}: code from {', '.join(lost)} no longer compiles after this change; a std::function or pointer to a lambda made there cannot be called any more")
         self.kept_code = kept
@@ -542,10 +546,10 @@ class Session:
             self.buf = self.buf[end:]
             yield ev.decode(), x, y
 
-    def _run(self, res: Result, on_output, on_display) -> str | None:
+    def _run(self, res: Result, on_output, on_display, trial=False) -> str | None:
         """Load and run the compiled cell. Returns the slot states, or None if the session was rolled back."""
-        self.ctl.sendall(f"{self.slots} {self.exe}\n".encode())
-        started = False
+        self.ctl.sendall(f"{'?' if trial else ''}{self.slots} {self.exe}\n".encode())
+        started, ended = False, None
         while True:
             if self.interrupted and started:
                 os.kill(self.pid, signal.SIGKILL)
@@ -564,7 +568,7 @@ class Session:
             for ev, a, b in self._frames():
                 if ev == "start":
                     pid, snap = a.split()
-                    self.pid, started = int(pid), True
+                    self.pid, started, trial = int(pid), True, trial and snap == b"1"
                 elif ev == "display":
                     self._drain(on_output)
                     try: on_display(a.decode(), b)
@@ -573,6 +577,7 @@ class Session:
                     res.status, res.error = "runtime_error", dict(name=a.decode(errors="replace"), message=b.decode(errors="replace"))
                 elif ev == "crash":
                     self._drain(on_output)
+                    if ended is not None: return ended         # the process of a trial is gone
                     sig = int(a)
                     res.rolled_back = True
                     if self.interrupted: res.status, res.error = "interrupted", dict(name="Interrupted", message="the cell was stopped; the session is as it was before it")
@@ -590,7 +595,8 @@ class Session:
                     code, load, run, _ = a.split()
                     res.timing_ms.update(load=float(load), run=float(run))
                     if int(code) and res.status == "ok": res.status, res.error = "runtime_error", dict(name="Exit", message=f"the cell exited with code {int(code)}")
-                    return b.decode()
+                    if not trial: return b.decode()
+                    started, ended = False, b.decode()
 
     # ---- for front ends
     def names(self) -> list[str]:

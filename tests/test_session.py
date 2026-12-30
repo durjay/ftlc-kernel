@@ -356,3 +356,20 @@ def test_a_local_name_is_no_dependency(y):
     assert y("c") == "5"
     y("int f() { int c = 6; return c; }")          # the other way round: c needs the new f
     assert y("c + f()") == "11"
+
+
+def test_a_trial_changes_nothing(x):
+    x("std::vector<int> v{1}; int n = 5;")
+    for _ in range(3): assert x("v.push_back(2); int n = 7; struct S { int a = 3; }; S s; std::to_string(n) + std::to_string(v.size() + s.a)", trial=True) == '"75"'
+    x("v.clear(); throw 1;", "runtime_error", trial=True)
+    x("v.clear(); *(volatile int*)8 = 1;", "crash", trial=True)
+    x("v.oops();", "compile_error", trial=True)
+    assert x("std::to_string(n) + std::to_string(v.size())") == '"51"'
+    x("s", "compile_error")
+    assert x("v.push_back(4); v") == "[1, 4]"
+
+
+def test_a_trial_needs_a_snapshot(y):
+    y("#include <thread>\nint n = 1; std::thread t([] { for (;;) std::this_thread::sleep_for(std::chrono::seconds(1)); });")
+    y("n = 2;", "runtime_error", trial=True)
+    assert "running threads" in y.r.error["message"] and y("n") == "1"

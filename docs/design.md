@@ -24,6 +24,7 @@ Starting a new binary instead of loading it would add about 100 ms per cell on m
 | `runner.c`, `runner_macos.h`, `runner_linux.h` | The live process and the loaders |
 | `complete.py` | Member completion: finds the expression before the cursor and where to ask about it |
 | `kernel.py` | Jupyter kernel |
+| `labextension/` | JupyterLab extension for dragging numbers: one plain JavaScript file, no build |
 | `mcp_server.py`, `__main__.py` | MCP server; JSON-lines interface for agents |
 
 ## Cells
@@ -57,6 +58,16 @@ Starting a new binary instead of loading it would add about 100 ms per cell on m
 - `plot.hpp` is compiled only into programs that say `plot`. A `plot` of your own hides it; `jup::plot` always works.
 - The kernel keeps the last plots of each cell, and shows the curve from before the last change in grey.
 - The MCP server gives the range, the extremes and a few points in words in place of the picture.
+
+## Dragging numbers
+
+While a number is dragged, the extension sends the cell again each time the text has changed and the last run has ended, so runs never queue up.
+
+- These runs are trials: the runner lets the cell finish, then ends its process, and the process from before the cell goes on. This adds about
+  1 ms. `v.push_back(3)` therefore happens once, when the mouse button is released and the cell runs for real. Files and network are not undone.
+- Trials compile at `-O0`, which is faster, except for cells that ran longer than 10 ms that way.
+- Only cells that show a plot react to plain dragging, because every step runs the cell. Alt allows it in the others.
+- With live threads there is no process to return to, so trials are refused.
 
 ## Completion
 

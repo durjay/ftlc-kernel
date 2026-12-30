@@ -31,6 +31,7 @@ class FtlcKernel(Kernel):
     def __init__(self, **kw):
         super().__init__(**kw)
         self.session_cpp = Session()
+        self.slow = set()                                # cells that are slow without optimization
 
     def _text(self, name, text):
         self.send_response(self.iopub_socket, "stream", dict(name=name, text=text))
@@ -55,10 +56,15 @@ class FtlcKernel(Kernel):
             self.send_response(self.iopub_socket, "display_data", dict(data={mime: value}, metadata={}))
 
         def plot(p):
-            if not silent: self.send_response(self.iopub_socket, "display_data", dict(data={"image/svg+xml": p.svg(), "text/plain": p.text()}, metadata={}))
+            if not silent: self.send_response(self.iopub_socket, "display_data", dict(data={"image/svg+xml": p.svg(), "text/plain": p.text()}, metadata=dict(ftlc_plot=True)))
 
         s.count = self.execution_count - 1               # diagnostics name the cell as the notebook shows it
-        r = s.execute(code, (lambda n, t: None) if silent else self._text, display, cell_id or "", on_plot=plot)
+        # While a number is dragged (labextension/static/lab.js), a cell should compile fast, unless its own work takes longer than that saves.
+        trial, flags = bool((cell_meta or {}).get("ftlc_trial")), s.flags
+        if trial and cell_id not in self.slow: s.flags = [f for f in flags if not f.startswith("-O")] + ["-O0"]
+        try: r = s.execute(code, (lambda n, t: None) if silent else self._text, display, cell_id or "", on_plot=plot, trial=trial)
+        finally: s.flags = flags
+        if trial and r.timing_ms.get("run", 0) > 10: self.slow.add(cell_id)
         cell = f"In[{self.execution_count}]"
         shown = [render(code, cell, d) for d in r.diagnostics]
         info = r.as_dict()

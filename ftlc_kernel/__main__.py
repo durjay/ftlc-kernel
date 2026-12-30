@@ -1,11 +1,12 @@
 """ftlc-kernel install [--ftlc <path>] [--prefix <dir>] | ftlc-kernel mcp | ftlc-kernel agent | ftlc-kernel kernel -f <connection file>"""
 from __future__ import annotations
-import json, sys, tempfile
+import json, shutil, sys, tempfile
 from pathlib import Path
 
 
 def install(args):
     from jupyter_client.kernelspec import KernelSpecManager
+    from jupyter_core.paths import jupyter_data_dir
     spec = dict(argv=[sys.executable, "-m", "ftlc_kernel", "kernel", "-f", "{connection_file}"], display_name="C++23 (FTLC)",
                 language="c++", interrupt_mode="signal")
     if "--ftlc" in args:
@@ -16,6 +17,10 @@ def install(args):
         Path(d, "kernel.json").write_text(json.dumps(spec, indent=1))
         prefix = args[args.index("--prefix") + 1] if "--prefix" in args else None
         print("installed in", KernelSpecManager().install_kernel_spec(d, "ftlc", user=prefix is None, prefix=prefix))
+    # JupyterLab finds the extension there from any Python environment, as it does the kernel.
+    lab = (Path(prefix, "share/jupyter") if prefix else Path(jupyter_data_dir())) / "labextensions/ftlc-kernel"
+    shutil.copytree(Path(__file__).parent / "labextension", lab, dirs_exist_ok=True)
+    print("JupyterLab extension in", lab)
 
 
 def agent():
