@@ -50,7 +50,8 @@
   }
 
   const SLIDER = "application/vnd.ftlc.slider+json", PLOT = "application/vnd.ftlc.plot+json",
-        STAT = "application/vnd.ftlc.stat+json", FAMILY = "application/vnd.ftlc.family+json";
+        STAT = "application/vnd.ftlc.stat+json", FAMILY = "application/vnd.ftlc.family+json",
+        SURFACE = "application/vnd.ftlc.surface+json", ANIMATION = "application/vnd.ftlc.animation+json";
   const PAUSE = 150;                     // ms without a key before a live cell runs
   const LIMIT = 5;                       // seconds after which a run nobody asked for is stopped
 
@@ -111,6 +112,18 @@
       .ftlc-history svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
       .ftlc-history path { fill: none; stroke: var(--jp-brand-color1); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
       .ftlc-history div { position: absolute; top: -1px; bottom: -1px; right: 0; border-left: 2px solid var(--jp-warn-color1, #f57c00); background: color-mix(in srgb, var(--jp-layout-color1) 60%, transparent); }
+      .ftlc-scene { font: var(--jp-ui-font-size1, 13px) var(--jp-ui-font-family, sans-serif); font-variant-numeric: tabular-nums; color: var(--jp-ui-font-color1); width: max-content; max-width: 100%; }
+      .ftlc-scene canvas { display: block; max-width: 100%; outline: none; }
+      .ftlc-scene canvas:focus-visible { box-shadow: 0 0 0 2px var(--jp-brand-color1); }
+      .ftlc-pair { display: flex; flex-wrap: wrap; gap: 8px; }
+      .ftlc-pair canvas:last-child { cursor: grab; touch-action: none; }
+      .ftlc-pair canvas:last-child:active { cursor: grabbing; }
+      .ftlc-pair canvas:first-child { cursor: crosshair; }
+      .ftlc-scene .ftlc-title { font-weight: 600; }
+      .ftlc-scene .ftlc-read { min-height: 1.5em; white-space: pre-wrap; color: var(--jp-ui-font-color2); }
+      .ftlc-scene .ftlc-bar { max-width: 640px; }
+      .ftlc-scene .ftlc-bar input[type=range] { flex: 1; min-width: 80px; accent-color: var(--jp-brand-color1); }
+      .ftlc-scene .ftlc-bar output { flex: none; min-width: 9em; text-align: right; }
       .ftlc-steps { position: absolute; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
       .ftlc-steps .ftlc-here { position: absolute; left: 0; right: 0; border-left: 3px solid var(--jp-warn-color1, #f57c00); background: color-mix(in srgb, var(--jp-warn-color1, #f57c00) 13%, transparent); }
       .ftlc-steps button { position: absolute; pointer-events: auto; cursor: pointer; border: 0; border-radius: 4px; padding: 0 6px; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -575,6 +588,294 @@
       }
     }
 
+    // ---- surface() and animate(), see scene.hpp
+    const css = name => getComputedStyle(document.body).getPropertyValue(name).trim();
+    const dark = () => document.body.dataset.jpThemeLight === "false";
+    // The colors by name of scene.hpp, for a light and a dark notebook
+    const NAMED = [["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"], ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"]];
+    // Low to high in one hue. In a dark notebook high is light.
+    const RAMP = ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"].map(c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)));
+    const rampTable = () => {
+      const r = dark() ? [...RAMP].reverse() : RAMP;
+      return Array.from({ length: 256 }, (_, i) => { const x = i / 255 * (r.length - 1), k = Math.min(Math.floor(x), r.length - 2); return r[k].map((a, j) => a + (r[k + 1][j] - a) * (x - k)); });
+    };
+    const bytes = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+    const say = v => Number.isFinite(v) ? Number(v.toPrecision(4)).toLocaleString("en-US", { maximumSignificantDigits: 4 }) : "no value";
+    function sizeCanvas(canvas, wide, high) {
+      const k = devicePixelRatio || 1, g = canvas.getContext("2d");
+      if (canvas.width !== Math.round(wide * k) || canvas.height !== Math.round(high * k)) canvas.width = Math.round(wide * k), canvas.height = Math.round(high * k), canvas.style.width = wide + "px";
+      g.setTransform(k, 0, 0, k, 0, 0), g.clearRect(0, 0, wide, high);
+      return g;
+    }
+    const round = (lo, hi, most) => { const raw = (hi - lo) / most, p = 10 ** Math.floor(Math.log10(raw)), step = p * [1, 2, 5, 10].find(m => m * p >= raw * 0.999999), out = []; for (let k = Math.ceil(lo / step - 1e-9); k * step <= hi + step * 1e-9; k++) out.push(k * step); return out; };
+
+    // A run replaces the output of its cell by a new widget. How the old one was turned or where it stood is kept with the cell.
+    const kept = new WeakMap();
+    function keep(widget, names) {
+      const cell = widget.node.closest(".jp-Cell");
+      if (!cell) return;
+      if (!kept.has(cell)) kept.set(cell, {});
+      const place = widget.constructor.name + [...cell.querySelectorAll(".ftlc-scene")].indexOf(widget.node), all = kept.get(cell);
+      if (all[place]) Object.assign(widget, all[place]);
+      widget.keep = () => { all[place] = Object.fromEntries(names.map(n => [n, widget[n]])); };
+    }
+
+    // The same numbers twice: a map, which is easy to read, and the shape in 3D, which is easy to grasp. Pointing at one shows the place in both.
+    class Surface extends Widget {
+      constructor() {
+        super();
+        this.addClass("ftlc-scene");
+        this.turn = -0.6, this.tilt = 0.55, this.spot = null;
+        this.head = el("div", { className: "ftlc-title" }), this.map = el("canvas"), this.solid = el("canvas", { tabIndex: 0, title: "Drag to turn, double-click to turn back" });
+        this.read = el("div", { className: "ftlc-read" });
+        this.node.append(this.head, el("div", { className: "ftlc-pair" }, this.map, this.solid), this.read);
+        this.map.onpointermove = e => {
+          const { left, top, size } = this.box, b = this.map.getBoundingClientRect(), k = this.map.offsetWidth / 370, x = ((e.clientX - b.left) / k - left) / size, y = 1 - ((e.clientY - b.top) / k - top) / size;
+          this.point(x < 0 || x > 1 || y < 0 || y > 1 ? null : [Math.round(x * (this.d.nx - 1)), Math.round(y * (this.d.ny - 1))]);
+        };
+        this.map.onpointerleave = this.solid.onpointerleave = () => { if (!this.from) this.point(null); };
+        this.solid.onpointerdown = e => { if (e.button) return; this.solid.setPointerCapture(e.pointerId), this.from = [e.clientX, e.clientY, this.turn, this.tilt], this.spot = null; };
+        this.solid.onpointerup = this.solid.onpointercancel = () => { this.from = null; };
+        this.solid.onpointermove = e => {
+          if (this.from) return this.look(this.from[2] - (e.clientX - this.from[0]) / 120, this.from[3] + (e.clientY - this.from[1]) / 160);
+          const b = this.solid.getBoundingClientRect(), k = this.solid.offsetWidth / 420, x = (e.clientX - b.left) / k, y = (e.clientY - b.top) / k;
+          let best = 100, near = null;
+          for (const [px, py, i, j] of this.seen ?? []) { const d = (px - x) ** 2 + (py - y) ** 2; if (d <= best) best = d, near = [i, j]; }      // the front ones come last
+          this.point(near);
+        };
+        this.solid.ondblclick = () => this.look(-0.6, 0.55);
+        this.solid.onkeydown = e => {
+          const way = { ArrowLeft: [0.15, 0], ArrowRight: [-0.15, 0], ArrowUp: [0, 0.1], ArrowDown: [0, -0.1] }[e.key];
+          if (way) e.preventDefault(), e.stopPropagation(), this.look(this.turn + way[0], this.tilt + way[1]);
+        };
+      }
+      async renderModel(model) {
+        const d = this.d = { ...model.data[SURFACE] };
+        d.z = new Float32Array(bytes(d.z).buffer);
+        d.lo = Infinity, d.hi = -Infinity;
+        for (const v of d.z) if (isFinite(v)) d.lo = Math.min(d.lo, v), d.hi = Math.max(d.hi, v);
+        this.head.textContent = d.title ?? "";
+        if (d.lo > d.hi) return void (this.read.textContent = "no finite value to draw");
+        this.colors = rampTable();
+        this.under = null, this.spot = this.spot && this.spot[0] < d.nx && this.spot[1] < d.ny ? this.spot : null;
+        this.point(this.spot), this.draw3();
+      }
+      onAfterAttach() { keep(this, ["turn", "tilt"]); if (this.d) this.draw3(); this.watch = new MutationObserver(() => { if (this.d) this.colors = rampTable(), this.under = null, this.draw(), this.draw3(); }), this.watch.observe(document.body, { attributeFilter: ["data-jp-theme-name"] }); }
+      onBeforeDetach() { this.watch?.disconnect(); }
+      look(turn, tilt) { this.turn = turn, this.tilt = Math.max(0.05, Math.min(1.5, tilt)), this.keep?.(); if (!this.waiting) this.waiting = requestAnimationFrame(() => { this.waiting = 0, this.draw3(); }); }
+      X(i) { return this.d.at[0] + (this.d.at[1] - this.d.at[0]) * i / (this.d.nx - 1); }
+      Y(j) { return this.d.at[2] + (this.d.at[3] - this.d.at[2]) * j / (this.d.ny - 1); }
+      point(spot) {
+        this.spot = spot;
+        const { d } = this;
+        if (!d || d.lo > d.hi) return;
+        this.read.textContent = spot ? `${d.xlabel ?? "x"} ${say(this.X(spot[0]))}   ${d.ylabel ?? "y"} ${say(this.Y(spot[1]))}   ${d.zlabel ?? "z"} ${say(d.z[spot[1] * d.nx + spot[0]])}` : `${d.zlabel ?? "z"} from ${say(d.lo)} to ${say(d.hi)}`;
+        this.draw();
+        if (!this.waiting) this.waiting = requestAnimationFrame(() => { this.waiting = 0, this.draw3(); });
+      }
+      color(v, light = 1) { const c = this.colors[Math.round((v - this.d.lo) / (this.d.hi - this.d.lo || 1) * 255)]; return `rgb(${c.map(x => Math.min(255, x * light) | 0)})`; }
+      // The map does not change while the mouse moves, so it is drawn once and kept.
+      draw() {
+        const { d } = this, left = 46, top = 8, size = 270, W = 370, H = 316;
+        this.box = { left, top, size };
+        if (!this.under) {
+          const g = sizeCanvas(this.under = document.createElement("canvas"), W, H), small = document.createElement("canvas"), pixels = new ImageData(d.nx, d.ny);
+          small.width = d.nx, small.height = d.ny;
+          for (let j = 0; j < d.ny; j++) for (let i = 0; i < d.nx; i++) {
+            const v = d.z[(d.ny - 1 - j) * d.nx + i];
+            if (isFinite(v)) pixels.data.set([...this.colors[Math.round((v - d.lo) / (d.hi - d.lo || 1) * 255)], 255], 4 * (j * d.nx + i));
+          }
+          small.getContext("2d").putImageData(pixels, 0, 0);
+          g.imageSmoothingEnabled = d.nx > 30, g.drawImage(small, left, top, size, size);
+          g.font = `11px ${css("--jp-ui-font-family") || "sans-serif"}`, g.fillStyle = css("--jp-ui-font-color2"), g.textBaseline = "middle";
+          const [x0, x1, y0, y1] = d.at, levels = d.hi > d.lo ? round(d.lo, d.hi, 7) : [];
+          g.textAlign = "center"; for (const v of round(x0, x1, 5)) g.fillText(say(v), left + (v - x0) / (x1 - x0) * size, top + size + 12);
+          g.textAlign = "right"; for (const v of round(y0, y1, 5)) g.fillText(say(v), left - 6, top + size - (v - y0) / (y1 - y0) * size);
+          if (d.xlabel) g.textAlign = "center", g.fillText(d.xlabel, left + size / 2, top + size + 28);
+          if (d.ylabel) g.save(), g.translate(9, top + size / 2), g.rotate(-Math.PI / 2), g.textAlign = "center", g.fillText(d.ylabel, 0, 0), g.restore();
+          this.contours(g, levels, (i, j) => [left + i / (d.nx - 1) * size, top + size - j / (d.ny - 1) * size]);
+          const bar = left + size + 10;                                                            // which color is which value, with the levels of the lines
+          for (let k = 0; k < size; k++) g.fillStyle = this.color(d.lo + (d.hi - d.lo) * (1 - k / size)), g.fillRect(bar, top + k, 8, 1.5);
+          g.fillStyle = css("--jp-ui-font-color2"), g.textAlign = "left"; for (const v of levels) g.fillText(say(v), bar + 12, top + size - (v - d.lo) / (d.hi - d.lo) * size);
+        }
+        const g = sizeCanvas(this.map, W, H);
+        g.drawImage(this.under, 0, 0, W, H);
+        if (this.spot) {
+          const x = left + this.spot[0] / (d.nx - 1) * size, y = top + size - this.spot[1] / (d.ny - 1) * size;
+          g.strokeStyle = css("--jp-warn-color1") || "#f57c00", g.lineWidth = 1.5, g.beginPath(), g.moveTo(left, y), g.lineTo(left + size, y), g.moveTo(x, top), g.lineTo(x, top + size), g.stroke();
+        }
+      }
+      contours(g, levels, at) {
+        const { nx, ny, z } = this.d, step = Math.max(1, Math.floor(Math.max(nx, ny) / 120));
+        g.strokeStyle = dark() ? "#ffffff70" : "#00000060", g.lineWidth = 0.8, g.beginPath();
+        for (let j = 0; j + step < ny; j += step) for (let i = 0; i + step < nx; i += step) {
+          const c = [[i, j], [i + step, j], [i + step, j + step], [i, j + step]], v = c.map(([a, b]) => z[b * nx + a]);
+          if (!v.every(isFinite)) continue;
+          const lo = Math.min(...v), hi = Math.max(...v);
+          for (const l of levels) {
+            if (l <= lo || l > hi) continue;
+            const cut = [];
+            for (let k = 0; k < 4; k++) { const a = v[k], b = v[(k + 1) % 4]; if ((a < l) !== (b < l)) { const t = (l - a) / (b - a), p = c[k], q = c[(k + 1) % 4]; cut.push(at(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)); } }
+            for (let k = 0; k + 1 < cut.length; k += 2) g.moveTo(...cut[k]), g.lineTo(...cut[k + 1]);
+          }
+        }
+        g.stroke();
+      }
+      draw3() {
+        const { d } = this, W = 420, H = 316, g = sizeCanvas(this.solid, W, H), s = Math.sin(this.turn), c = Math.cos(this.turn), a = Math.sin(this.tilt), b = Math.cos(this.tilt);
+        if (!d || d.lo > d.hi) return;
+        const span = d.hi - d.lo || 1, S = 232, see = (x, y, z) => { const u = x * c - y * s, w = x * s + y * c, h = z * 0.55; return [W / 2 + u * S, H / 2 + 12 + (-w * a - h * b) * S + 0, w * b - h * a]; };        // x, y and z from -.5 to .5
+        const sx = Math.max(1, Math.ceil((d.nx - 1) / 70)), sy = Math.max(1, Math.ceil((d.ny - 1) / 70));
+        const is = [], js = [];
+        for (let i = 0; i < d.nx - 1; i += sx) is.push(i); is.push(d.nx - 1);
+        for (let j = 0; j < d.ny - 1; j += sy) js.push(j); js.push(d.ny - 1);
+        const U = i => i / (d.nx - 1) - 0.5, V = j => j / (d.ny - 1) - 0.5, Z = v => (v - d.lo) / span - 0.5;
+        g.font = `11px ${css("--jp-ui-font-family") || "sans-serif"}`;
+        // The floor, with the ends of both axes along the two front edges
+        const far = [[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]].map(([x, y]) => see(x, y, -.5));
+        g.strokeStyle = css("--jp-ui-font-color3") || "#888", g.lineWidth = 1, g.beginPath(), far.forEach((p, k) => k ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])), g.closePath(), g.stroke();
+        const P = js.map(j => is.map(i => { const v = d.z[j * d.nx + i]; return isFinite(v) ? [...see(U(i), V(j), Z(v)), v, i, j] : null; }));
+        const outer = Array.from(js, (_, k) => k).slice(0, -1), inner = Array.from(is, (_, k) => k).slice(0, -1);
+        if (c > 0) outer.reverse();                                                                  // from the back to the front
+        if (s > 0) inner.reverse();
+        const cell = (jj, ii) => {
+          const q = [P[jj][ii], P[jj][ii + 1], P[jj + 1][ii + 1], P[jj + 1][ii]];
+          if (!q.every(Boolean)) return;
+          const dx = (q[1][3] - q[0][3] + q[2][3] - q[3][3]) / 2 / span / (U(q[1][4]) - U(q[0][4])), dy = (q[3][3] - q[0][3] + q[2][3] - q[1][3]) / 2 / span / (V(q[3][5]) - V(q[0][5]));
+          const light = 0.78 + 0.34 * (0.5 * -dx * 0.55 + 0.35 * dy * 0.55 + 0.8) / Math.hypot(dx * 0.55, dy * 0.55, 1);
+          g.fillStyle = g.strokeStyle = this.color((q[0][3] + q[2][3]) / 2, light);
+          g.lineWidth = 0.6, g.beginPath(), g.moveTo(q[0][0], q[0][1]);
+          for (const p of q.slice(1)) g.lineTo(p[0], p[1]);
+          g.closePath(), g.fill(), g.stroke();
+          const row = (jj % 7 === 0) && [q[0], q[1]], column = (ii % 7 === 0) && [q[0], q[3]];       // a few lines of the grid show the shape
+          for (const l of [row, column]) if (l) g.strokeStyle = dark() ? "#00000050" : "#ffffff60", g.lineWidth = 0.8, g.beginPath(), g.moveTo(l[0][0], l[0][1]), g.lineTo(l[1][0], l[1][1]), g.stroke();
+        };
+        if (Math.abs(c) > Math.abs(s)) for (const jj of outer) for (const ii of inner) cell(jj, ii);
+        else for (const ii of inner) for (const jj of outer) cell(jj, ii);
+        this.seen = P.flat().filter(Boolean).sort((p, q) => q[2] - p[2]).map(p => [p[0], p[1], p[4], p[5]]);
+        g.fillStyle = css("--jp-ui-font-color2"), g.textAlign = "center", g.textBaseline = "middle";
+        const [x0, x1, y0, y1] = d.at, ex = c > 0 ? -.5 : .5, ey = s > 0 ? -.5 : .5;                  // the edges in front
+        const write = (text, x, y, ox, oy) => { const p = see(x, y, -.5), m = see(0, 0, -.5), l = Math.hypot(p[0] - m[0], p[1] - m[1]) || 1; g.fillText(text, Math.max(14, Math.min(W - 14, p[0] + (p[0] - m[0]) / l * 14 + ox)), Math.min(H - 6, p[1] + (p[1] - m[1]) / l * 12 + oy)); };
+        write(d.xlabel ?? "x", 0, ex, 0, 4), write(say(x0), -.36, ex, 0, 4), write(say(x1), .36, ex, 0, 4);
+        write(d.ylabel ?? "y", ey, 0, 0, 4), write(say(y0), ey, -.36, 0, 4), write(say(y1), ey, .36, 0, 4);
+        if (this.spot) {                                                                             // the cuts through the place, over everything
+          const [i, j] = this.spot, v = d.z[j * d.nx + i];
+          g.strokeStyle = css("--jp-warn-color1") || "#f57c00", g.lineWidth = 2;
+          for (const line of [is.map(k => [k, j]), js.map(k => [i, k])]) {
+            g.beginPath();
+            let open = false;
+            for (const [a, b] of line) { const w = d.z[b * d.nx + a]; if (!isFinite(w)) { open = false; continue; } const p = see(U(a), V(b), Z(w)); open ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]), open = true; }
+            g.stroke();
+          }
+          if (isFinite(v)) { const p = see(U(i), V(j), Z(v)); g.fillStyle = g.strokeStyle, g.beginPath(), g.arc(p[0], p[1], 5, 0, 7), g.fill(), g.strokeStyle = css("--jp-layout-color0") || "#fff", g.stroke(); }
+        }
+      }
+    }
+
+    // A recorded animation: every moment can be looked at, so it can be stopped, moved and slowed down. It also plays without a kernel.
+    class Animation extends Widget {
+      constructor() {
+        super();
+        this.addClass("ftlc-scene");
+        Object.assign(this, { k: 0, speed: 1, playing: !matchMedia("(prefers-reduced-motion: reduce)").matches });
+        this.canvas = el("canvas", { tabIndex: 0, title: "Click or Space: pause. ← and →: one picture" });
+        this.play = el("button", { type: "button", onclick: () => this.toggle() }), this.scrub = el("input", { type: "range", min: 0, step: 1 });
+        this.time = el("output"), this.pace = el("button", { type: "button", title: "Speed", onclick: () => { const all = [1, 2, 0.1, 0.25, 0.5]; this.speed = all[(all.indexOf(this.speed) + 1) % all.length], this.pace.textContent = this.speed + "×", this.keep?.(); } }, "1×");
+        this.said = el("div", { className: "ftlc-read" });
+        this.node.append(this.canvas, el("div", { className: "ftlc-bar" }, this.play, this.scrub, this.time, this.pace), this.said);
+        this.canvas.onclick = () => this.toggle();
+        this.scrub.oninput = () => { this.set(false), this.draw(Number(this.scrub.value)); };
+        this.node.onkeydown = e => {
+          const way = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+          if (way) this.set(false), this.draw(this.k + way);
+          else if (e.key === " " && e.target.tagName !== "BUTTON") this.toggle();
+          else return;
+          e.preventDefault(), e.stopPropagation();
+        };
+        this.sight = new IntersectionObserver(([x]) => { this.visible = x.isIntersecting, this.run(); });
+      }
+      async renderModel(model) {
+        const d = { ...model.data[ANIMATION] }, mine = this.turn = {};
+        d.starts = new Uint32Array(bytes(d.starts).buffer);
+        d.words = new Uint32Array(await new Response(new Blob([bytes(d.data)]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
+        if (this.turn !== mine) return;                                                              // a newer one came meanwhile
+        d.floats = new Float32Array(d.words.buffer), d.data = null;
+        this.d = d;
+        this.scrub.max = d.count - 1;
+        this.said.textContent = d.count < d.planned ? `stopped after ${say(d.count / d.rate)} of ${say(d.planned / d.rate)} s` : d.left_out > 1 ? `one picture in ${d.left_out} is kept, because all of them are too large for a notebook` : "";
+        this.set(this.playing), this.draw(Math.min(this.k, d.count - 1));                            // goes on at the same moment
+      }
+      onAfterAttach() { keep(this, ["k", "speed", "playing"]), this.pace.textContent = this.speed + "×", this.set(this.playing), this.draw(this.k), this.sight.observe(this.node); }
+      onBeforeDetach() { this.visible = false, this.sight.disconnect(), cancelAnimationFrame(this.next), this.next = 0; }
+      set(on) { this.playing = on, this.play.textContent = on ? "❚❚" : "▶", this.play.title = on ? "Pause (Space)" : "Play (Space)", this.keep?.(), this.run(); }
+      toggle() { this.set(!this.playing); }
+      run() {
+        cancelAnimationFrame(this.next), this.next = 0;
+        if (!this.playing || !this.visible || !this.d) return;
+        let last = performance.now(), part = this.k;
+        const tick = now => {
+          part += (now - last) / 1000 * this.d.rate * this.speed, last = now;
+          if (part >= this.d.count) part = 0;
+          if (Math.floor(part) !== this.k) this.draw(Math.floor(part));
+          this.next = requestAnimationFrame(tick);
+        };
+        this.next = requestAnimationFrame(tick);
+      }
+      draw(k) {
+        const { d } = this;
+        if (!d || !d.count) return;
+        this.k = k = Math.max(0, Math.min(d.count - 1, k));
+        this.scrub.value = k, this.keep?.();
+        this.time.textContent = `${(k / d.rate).toFixed(2)} of ${((d.count - 1) / d.rate).toFixed(2)} s`;
+        const W = 640, H = d.high, g = sizeCanvas(this.canvas, W, H), [x0, x1, y0, y1] = d.view, sx = W / (x1 - x0), sy = H / (y1 - y0), X = x => (x - x0) * sx, Y = y => (y1 - y) * sy;
+        const night = dark(), paper = css("--jp-layout-color0") || "#fff", names = [css("--jp-ui-font-color1") || "#222", css("--jp-ui-font-color3") || "#888", paper, ...NAMED[+night]];
+        g.fillStyle = paper, g.fillRect(0, 0, W, H), g.lineCap = g.lineJoin = "round";
+        const f = d.floats, u = d.words, end = k + 1 < d.count ? d.starts[k + 1] : u.length;
+        for (let at = d.starts[k]; at < end;) {
+          const op = u[at], n = u[at + 1], p = at + 2, stop = p + n;
+          at = stop;
+          if (op === 10) { this.field(g, new Uint8Array(u.buffer, (p + 2) * 4, u[p] * u[p + 1]), u[p], u[p + 1], W, H); continue; }
+          const c = u[p], color = c >>> 31 ? names[c & 0xffffff] : "#" + (c & 0xffffff).toString(16).padStart(6, "0"), see = (c >>> 24 & 127) / 127;
+          g.globalAlpha = see, g.fillStyle = g.strokeStyle = color;
+          const line = from => { g.beginPath(); for (let q = from; q + 1 < stop; q += 2) q === from ? g.moveTo(X(f[q]), Y(f[q + 1])) : g.lineTo(X(f[q]), Y(f[q + 1])); };
+          if (op === 1) g.beginPath(), g.arc(X(f[p + 1]), Y(f[p + 2]), Math.abs(f[p + 3]) * sx, 0, 7), g.fill();
+          else if (op === 2) g.lineWidth = f[p + 4], g.beginPath(), g.arc(X(f[p + 1]), Y(f[p + 2]), Math.abs(f[p + 3]) * sx, 0, 7), g.stroke();
+          else if (op === 3) g.fillRect(X(f[p + 1]), Y(f[p + 2] + f[p + 4]), f[p + 3] * sx, f[p + 4] * sy);
+          else if (op === 4) g.lineWidth = f[p + 1], line(p + 2), g.stroke();
+          else if (op === 5) {
+            const w = f[p + 1], ax = X(f[p + 2]), ay = Y(f[p + 3]), bx = X(f[p + 4]), by = Y(f[p + 5]), l = Math.hypot(bx - ax, by - ay);
+            if (l < 0.5) continue;
+            const ux = (bx - ax) / l, uy = (by - ay) / l, h = Math.min(l, 5 + 2.5 * w), mx = bx - ux * h, my = by - uy * h;
+            g.lineWidth = w, g.beginPath(), g.moveTo(ax, ay), g.lineTo(mx, my), g.stroke();
+            g.beginPath(), g.moveTo(bx, by), g.lineTo(mx - uy * h / 2, my + ux * h / 2), g.lineTo(mx + uy * h / 2, my - ux * h / 2), g.fill();
+          }
+          else if (op === 6) line(p + 1), g.closePath(), g.fill();
+          else if (op === 7) { const s = f[p + 1], kx = W / 65535, ky = H / 65535; for (let q = p + 2; q < stop; q++) g.fillRect((u[q] & 0xffff) * kx - s / 2, H - (u[q] >>> 16) * ky - s / 2, s, s); }
+          else if (op === 8) g.font = `${f[p + 3]}px ${css("--jp-ui-font-family") || "sans-serif"}`, g.textBaseline = "alphabetic", g.fillText(new TextDecoder().decode(new Uint8Array(u.buffer, (p + 5) * 4, u[p + 4])), X(f[p + 1]), Y(f[p + 2]));
+          else if (op === 9) {                                                                       // in twelve pieces, each clearer than the one before
+            g.lineWidth = f[p + 1], g.lineCap = "butt";
+            const m = (stop - p - 2) / 2;
+            for (let part = 0; part < 12; part++) {
+              const a = Math.floor(part * (m - 1) / 12), b = Math.floor((part + 1) * (m - 1) / 12);
+              if (a === b) continue;
+              g.globalAlpha = see * (part + 1) / 12, g.beginPath();
+              for (let q = a; q <= b; q++) q === a ? g.moveTo(X(f[p + 2 + 2 * q]), Y(f[p + 3 + 2 * q])) : g.lineTo(X(f[p + 2 + 2 * q]), Y(f[p + 3 + 2 * q]));
+              g.stroke();
+            }
+            g.lineCap = "round";
+          }
+        }
+        g.globalAlpha = 1;
+      }
+      field(g, values, nx, ny, W, H) {
+        const table = this.table?.night === dark() ? this.table : this.table = Object.assign(rampTable(), { night: dark() }), small = this.small ??= document.createElement("canvas"), pixels = new ImageData(nx, ny);
+        small.width = nx, small.height = ny;
+        for (let j = 0, q = 0; j < ny; j++) for (let i = 0; i < nx; i++, q += 4) { const v = values[(ny - 1 - j) * nx + i], c = table[v]; if (v) pixels.data[q] = c[0], pixels.data[q + 1] = c[1], pixels.data[q + 2] = c[2], pixels.data[q + 3] = 255; }
+        small.getContext("2d").putImageData(pixels, 0, 0);
+        g.globalAlpha = 1, g.imageSmoothingEnabled = nx > 30, g.drawImage(small, 0, 0, W, H);
+      }
+    }
+
     // stat(): drag its number, and the kernel looks for the input that gives it.
     const SHOWN = /-?\d[\d,]*\.?\d*(?:[eE][+-]?\d+)?|-?\.\d+/;
     class Stat extends Widget {
@@ -727,7 +1028,7 @@
       setAndRun(r.panel, r.cell, r.source.slice(0, r.from) + glue + text + r.source.slice(r.to));
     }
 
-    const factories = [[SLIDER, Slider], [PLOT, Plot], [STAT, Stat], [FAMILY, Family]].map(([mime, Kind]) => ({ safe: true, mimeTypes: [mime], createRenderer: () => new Kind() }));
+    const factories = [[SLIDER, Slider], [PLOT, Plot], [STAT, Stat], [FAMILY, Family], [SURFACE, Surface], [ANIMATION, Animation]].map(([mime, Kind]) => ({ safe: true, mimeTypes: [mime], createRenderer: () => new Kind() }));
     const draws = registry => factories.forEach(f => registry.addFactory(f, -1));
     draws(rendermime);
 

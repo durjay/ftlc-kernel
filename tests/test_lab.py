@@ -359,3 +359,51 @@ def test_replay(tmp_path_factory):
         replay(3)
         wait(lambda: "no statement" in note(page, 3))
         assert page.output(0) == ""
+
+
+def test_scenes(tmp_path_factory):
+    cells = ["double ripple = 7;\nsurface([&](double x, double y) { double a = hypot(x - 1, y), b = hypot(x + 1, y); return cos(ripple * a) / (1 + a) + cos(ripple * b) / (1 + b); })",
+             "double x = 4, y = 0, vx = 0, vy = 1.1;\nanimate(4, [&](Frame& f) {\n  for (int i = 0; i < 20; ++i) { double r = hypot(x, y), a = -8 / (r * r * r); vx += a * x * f.dt / 20; vy += a * y * f.dt / 20; x += vx * f.dt / 20; y += vy * f.dt / 20; }\n"
+             "  f.circle(0, 0, .5, \"yellow\");\n  f.trail(x, y, \"blue\", 2);\n  f.circle(x, y, .2);\n  f.arrow(x, y, x + vx / 2, y + vy / 2, \"orange\");\n  f.text(-7.6, 3.8, \"t = \" + to_string(f.t).substr(0, 4));\n});"]
+    with jupyterlab(tmp_path_factory.mktemp("scenes"), cells) as page:
+        for k in range(2): run(page, k)
+        scene = "document.querySelectorAll('.ftlc-scene')"
+        wait(lambda: page.js(scene + ".length") == 2)
+        read = lambda k: page.js(f"{scene}[{k}].querySelector('.ftlc-read').textContent")
+        wait(lambda: read(0).startswith("z from -0.9995 to 1.053"))
+        map_, solid = (page.js(f"(b => [b.x, b.y, b.width, b.height])({scene}[0].querySelectorAll('canvas')[{k}].getBoundingClientRect())") for k in range(2))
+        scale = map_[2] / 370
+        page.mouse("mouseMoved", map_[0] + (46 + 135) * scale, map_[1] + (8 + 135) * scale, held=False)          # the middle of the map
+        assert re.match(r"x 0   y 0   z 0\.75", read(0))
+        if "SHOT7" in os.environ: time.sleep(1); page.shot(os.environ["SHOT7"])
+        page.mouse("mouseMoved", solid[0] + solid[2] / 2, solid[1] + solid[3] / 2, held=False)
+        assert re.match(r"x -?[\d.]+   y -?[\d.]+   z", read(0))
+        ink = lambda n: page.js(f"(c => [...c.getContext('2d').getImageData(0, 0, c.width, c.height).data].reduce((h, v) => (h * 31 + v) | 0, 7))(document.querySelectorAll('.ftlc-scene canvas')[{n}])")
+        page.mouse("mouseMoved", 5, 5, held=False)
+        time.sleep(0.1)
+        before = ink(1)
+        page.mouse("mousePressed", solid[0] + 200, solid[1] + 150)
+        for i in range(5): page.mouse("mouseMoved", solid[0] + 200 + 12 * i, solid[1] + 150)
+        page.mouse("mouseReleased", solid[0] + 248, solid[1] + 150)
+        wait(lambda: ink(1) != before)
+
+        clock = lambda: float(page.js(f"{scene}[1].querySelector('output').textContent").split()[0])
+        a = wait(clock)
+        wait(lambda: clock() != a)                           # it plays by itself
+        page.js(f"{scene}[1].querySelector('canvas').focus()")
+        key(page, " ", 32)
+        a = clock()
+        time.sleep(0.2)
+        assert clock() == a
+        page.js(f"(i => {{ i.value = 60; i.dispatchEvent(new Event('input')); }})({scene}[1].querySelector('input'))")
+        assert clock() == 2.0
+        key(page, "ArrowRight", 39)
+        assert clock() == 2.03
+        picture = ink(2)
+        x, y = page.drag(1, "1.1", 40, pause=0.03)           # another start: the same moment of another animation
+        wait(lambda: ink(2) != picture)
+        assert clock() == 2.03
+        if "SHOT8" in os.environ: page.shot(os.environ["SHOT8"])
+        page.mouse("mouseReleased", x, y)
+        wait(lambda: page.status() == "" and page.js(scene + ".length") == 2)
+        assert clock() == 2.03

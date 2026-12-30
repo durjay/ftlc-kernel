@@ -18,6 +18,9 @@ classes with virtual functions last one cell. Choose the compiler with `ftlc-ker
 - `plot(f, from, to)` draws a function, `plot(ys)` and `plot(xs, ys)` draw data, `bars(ys)` and `bars(names, ys)` draw bars. Change the cell and
   run it again to see the curve before in grey. `.title("...")`, `.xlabel("...")`, `.ylabel("...")` and `.height(300)` may follow.
 - `auto n = slider("Each month", 0, 2000);` gives a slider in JupyterLab, and `stat("Total", n * 12)` a number in large type.
+- `surface(f)` or `surface(rows)` shows `z = f(x, y)` twice: as a map with contour lines and as a shape to turn. Pointing at one marks the place in both.
+- `animate(seconds, [&](Frame& f) { ... })` draws a picture for each moment `f.t`, with `f.circle`, `line`, `arrow`, `path`, `dots`, `trail`, `field`, `text`
+  and others. Stop it, drag through time or slow it down; change a number, and the same moment of the new animation shows. [All of it](docs/design.md#surfaces-and-animations)
 - Right-click a number in a cell that shows something to run the cell for a whole range of values; click a curve to take its value.
 - Drag the number of a `stat` to find the input that gives it: the slider of the cell moves, or else a number like `double angle = 45;`.
 - **Replay**, next to Live in the toolbar, goes through the selected cell step by step: values beside each line, and the history of each variable below.

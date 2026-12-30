@@ -116,7 +116,8 @@ class Server:
         Errors name the line in `code` and may come with a corrected version. If the code does not compile, crashes or exceeds
         timeout_seconds, nothing it did to the session's variables remains (files and network are not undone). After an uncaught
         exception, what ran before it is kept. jup::display(mime, data) returns an image/png or other data; plot(f, from, to),
-        plot(ys), plot(xs, ys), bars(ys) or bars(names, ys) returns the range, the extremes and some points in words."""
+        plot(ys), plot(xs, ys), bars(ys) or bars(names, ys) returns the range, the extremes and some points in words.
+        surface(f) does so for z = f(x, y), and animate(seconds, [&](Frame& f) { f.circle(x, y, r); }) tells what is where at five moments."""
         text, shown, r = {"stdout": Capped(), "stderr": Capped()}, [], None
 
         def display(mime, data):
@@ -132,7 +133,7 @@ class Server:
             if data is None: parts.append(f"[{mime}: too large to return]")
             elif mime in IMAGES: images.append(ImageContent(type="image", data=base64.b64encode(data).decode(), mime_type=mime))
             elif mime.startswith(("text/", "image/svg")) or mime.endswith("json"):
-                parts.append(f"{dict([("text/plain;result", "value"), ("text/plain;plot", "plot"), ("text/plain;table", "table"), ("text/plain;stat", "stat"), ("text/plain;slider", "slider"), ("text/plain;bundle", "value")]).get(mime, mime)}:\n{capped(data.decode(errors='replace'))}")
+                parts.append(f"{dict([("text/plain;result", "value"), ("text/plain;plot", "plot"), ("text/plain;table", "table"), ("text/plain;stat", "stat"), ("text/plain;surface", "surface"), ("text/plain;animation", "animation"), ("text/plain;slider", "slider"), ("text/plain;bundle", "value")]).get(mime, mime)}:\n{capped(data.decode(errors='replace'))}")
             else: parts.append(f"[{mime}: {len(data)} bytes]")
         parts += [f"{name}:\n{t}" for name, t in text.items() if t.size]
         return CallToolResult(content=[TextContent(type="text", text="\n".join(parts)), *images], is_error=r.status != "ok")

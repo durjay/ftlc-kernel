@@ -2,7 +2,7 @@
 compiles as it is never changes its meaning."""
 import re
 
-HELPERS = {n: ("plot.hpp", "jup") for n in ("plot", "bars", "stat", "slider", "group")}
+HELPERS = {n: ("plot.hpp", "jup") for n in ("plot", "bars", "stat", "slider", "group")} | {n: ("scene.hpp", "jup") for n in ("surface", "animate", "Frame", "Color", "hue")}
 STD = {n: (header, "std") for header, names in {
     "string": "string to_string stoi stod getline", "vector": "vector", "map": "map multimap", "set": "set multiset", "unordered_map": "unordered_map",
     "unordered_set": "unordered_set", "array": "array", "deque": "deque", "list": "list", "queue": "queue priority_queue", "stack": "stack",

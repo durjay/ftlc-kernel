@@ -21,6 +21,7 @@ Starting a new binary instead of loading it would add about 100 ms per cell on m
 | `engine.py` | The session: finds what a cell needs, generates its program, compiles it, runs it, keeps the result |
 | `prelude.hpp` | Included in each cell: variable slots, heap, display functions, type checks |
 | `plot.hpp`, `plot.py` | `plot`: the cell samples and sends numbers, Python draws the SVG |
+| `scene.hpp`, `scene.py` | `surface` and `animate`; `lab.js` draws them |
 | `runner.c`, `runner_macos.h`, `runner_linux.h` | The live process and the loaders |
 | `complete.py` | Member completion: finds the expression before the cursor and where to ask about it |
 | `replay.py`, `replay.hpp` | Records each change of a variable |
@@ -138,6 +139,27 @@ becomes `n = n / 2; jup_rec(1, 0, n);`. There is no debugger and no debug inform
 - The steps go to a file in shared memory. So they are there up to the last one after a crash, an exception or a stop.
 - A cell is ended after 50,000 steps. `constexpr` functions, `#if` parts and code of other cells are not recorded.
 - Python cells use `sys.settrace`: after each line, the variables that differ.
+
+## Surfaces and animations
+
+```cpp
+double x = 4, y = 0, vx = 0, vy = 1.1;
+animate(6, [&](Frame& f) {                       // seconds; a third argument sets the pictures per second, 30 by default
+  double r = hypot(x, y);
+  vx -= 8 * x / (r * r * r) * f.dt, vy -= 8 * y / (r * r * r) * f.dt, x += vx * f.dt, y += vy * f.dt;
+  f.circle(0, 0, .5, "yellow");
+  f.trail(x, y, "blue", 2);                      // where it was in the last 2 seconds
+});
+```
+
+- **Frame.** `t`, `dt`, `number`; `view(x0, x1, y0, y1)` sets what is visible, at first -8 to 8 and -4.5 to 4.5 with y upwards; `circle`, `ring`, `rect`, `line`,
+  `arrow`, `path`, `area`, `dots`, `text`, `trail`, and `field(columns, rows, value, lo, hi)` for values as colors. Points are anything with `x` and `y`, pairs, or arrays.
+- **Colors** go by name (`"ink"`, `"blue"`, `"orange"`, ...) and suit light and dark notebooks. `"#ff8800"`, `Color(r, g, b)` and `hue(0.3)` are fixed. `Color("blue") % 0.5` is half transparent.
+- **An animation is recorded, not live.** The cell computes all pictures at once, which takes milliseconds, and JupyterLab plays them. So one can go back
+  in time, it plays without a kernel, and a crash at picture 40 leaves 40 pictures. The price: it cannot react to the mouse. Sliders and dragged numbers do that.
+- Drawings of more than 12 MB lose every second picture, and the output says so. The cell stops drawing after 32 MB.
+- A surface of a function has 121 x 121 values; of larger data, the notebook gets every n-th value.
+- Elsewhere than in JupyterLab: a map for a surface, six moments for an animation. Agents get the extremes and a small table, or what is where at five moments.
 
 ## Ranges and wanted results
 

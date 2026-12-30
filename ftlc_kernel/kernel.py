@@ -6,6 +6,7 @@ from . import __version__
 from .engine import Session
 from . import explore, replay
 from .plot import Family, Plot, Slider, Stat
+from .scene import Animation, Surface
 
 RED, BOLD, DIM, OFF = "\x1b[31m", "\x1b[1m", "\x1b[2m", "\x1b[0m"
 
@@ -58,7 +59,7 @@ class FtlcKernel(Kernel):
             self.send_response(self.iopub_socket, "display_data", dict(data={mime: value}, metadata={}))
 
         def rich(x):
-            if not silent: self.send_response(self.iopub_socket, "display_data", dict(data=x.bundle(), metadata=dict(ftlc_plot=True) if isinstance(x, (Family, Plot, Slider, Stat)) else {}))
+            if not silent: self.send_response(self.iopub_socket, "display_data", dict(data=x.bundle(), metadata=dict(ftlc_plot=True) if isinstance(x, (Animation, Family, Plot, Slider, Stat, Surface)) else {}))
 
         s.count = self.execution_count - 1               # diagnostics name the cell as the notebook shows it
         # While a number is dragged (labextension/static/lab.js), a cell should compile fast, unless its own work takes longer than that saves.

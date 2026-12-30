@@ -7,7 +7,7 @@ import codecs, hashlib, json, os, re, select, shutil, signal, socket, sqlite3, s
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
-from . import fastsql, languages, names as short, plot
+from . import fastsql, languages, names as short, plot, scene
 from .complete import NOT_MEMBERS, STD, place, receiver
 from .split import Incomplete, Item, idents, split
 
@@ -353,6 +353,8 @@ class Session:
             nonlocal drawn
             if mime == "application/x-jup-stat": return rich(plot.Stat(data))
             if mime == "application/x-jup-slider": return rich(plot.Slider(data))
+            if mime.startswith("application/x-jup-surface"): return rich(scene.Surface(mime, data))
+            if mime.startswith("application/x-jup-animation"): return rich(scene.Animation(mime, data))
             if mime.startswith("application/x-jup-rows"):
                 t = json.loads(data.decode(errors="replace"))
                 return rich(languages.Table(t["columns"], t["rows"], int(mime.split(";")[1])))
@@ -699,7 +701,7 @@ class Session:
         if self.stable and self._needs_code(numbers, self.numbers.read_text(), body):
             ours = not any(set(short.HELPERS) & set(e.item.var.get("names", [e.item.name])) for e in [*old, *body])       # these keep nothing of what they are given
             self.kept_code = kept + [e for e in body if (e.item.kind in ("var", "bind", "stmt") or e.item.kind == "expr" and not re.fullmatch(r"[\w.:\s]+", e.item.text))
-                                     and not (ours and re.match(r"(jup\s*::\s*)?(plot|bars|stat)\s*\(", e.item.text))]
+                                     and not (ours and re.match(r"(jup\s*::\s*)?(plot|bars|stat|surface|animate)\s*\(", e.item.text))]
         for e in body:
             if e.item.kind in ("var", "bind"):
                 state = live[e.id] if e.id < len(live) else "0"
