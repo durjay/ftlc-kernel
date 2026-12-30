@@ -11,6 +11,8 @@ uv venv -p 3.12 && uv pip install -e '.[languages,test]' jupyterlab
 .venv/bin/jupyter lab
 ```
 
+[examples/tour.ipynb](examples/tour.ipynb) shows each feature in a cell or two.
+
 With an ftlc that has `-fnumber-file`, every kind of value lives on between cells. Without it, `std::function`, `shared_ptr` and
 classes with virtual functions last one cell. Choose the compiler with `ftlc-kernel install --ftlc <path>` or the `FTLC` variable.
 
@@ -94,7 +96,7 @@ Cells run with your full rights: use a [sandbox](docs/design.md#sandbox) for an 
 ## Tests
 
 ```sh
-.venv/bin/python -m pytest tests     # about 45 s; one part needs Chrome and is skipped without it
+.venv/bin/python -m pytest tests     # about a minute; one part needs Chrome and is skipped without it
 .venv/bin/python bench/latency.py    # about 30 s
 ```
 
