@@ -21,7 +21,9 @@ Code that starts with a line %%sql, %%js, %%lua or %%py is in that language, wit
 variables it names: SQL sees a vector of structs as a table and :name as a value. '%%sql best' (or js, lua, py) stores the result in a new
 C++ variable 'best', a vector of structs 'best_row' for rows. JavaScript, Lua and
 Python also see SQL tables by name; Python can import what is installed beside this server. %%c runs a C program or just
-statements, sharing nothing. Tables, plots and console output work in all of them."""
+statements, sharing nothing. Other compilers of this machine: %%rust, %%swift, %%go, %%objc, %%objc++, %%clang, %%clang++, %%asm, %%fortran, ... with
+compiler options after the name. Such a cell runs as a program; on macOS one that exports C functions of numbers and pointers, as with
+#[no_mangle] pub extern "C" fn or @_cdecl, instead makes them callable from C++ cells (not Go). Tables, plots and console output work in all of them."""
 
 
 class Capped:
@@ -49,7 +51,7 @@ def report(code: str, r: Result) -> str:
     """What an agent needs to go on: how the cell ended, where the errors are, what changed."""
     ms = r.timing_ms.get("total")
     out = [f"status: {r.status}" + (f" ({ms:.0f} ms)" if ms else "")]
-    if r.error and r.status != "compile_error": out.append(f"{r.error['name']}: {r.error['message']}")
+    if r.error and (r.status != "compile_error" or not r.diagnostics): out.append(f"{r.error['name']}: {r.error['message']}")
     lines = code.split("\n")
     for d in r.diagnostics[:20]:
         mine = d.get("file") == r.cell

@@ -33,7 +33,7 @@ classes with virtual functions last one cell. Choose the compiler with `ftlc-ker
 - `%vars` lists live variables, `%flags -O3` sets compiler options, `%reset` starts over.
 - Names of the standard library work without `std::` and without an include: `vector<int> v; sort(v.begin(), v.end());`
 
-## SQL, JavaScript, Lua, Python and C
+## Other languages
 
 A cell that starts with `%%sql`, `%%js`, `%%lua` or `%%py` is in that language and reads the C++ variables it names. A name after it stores the
 result in a C++ variable with a matching type:
@@ -55,6 +55,25 @@ SQL is SQLite and always there; JavaScript (QuickJS) and Lua 5.4 come with the `
 between cells. `plot` and `bars` work in JavaScript, Lua and Python too, and all three see SQL tables by name.
 Python is the one the kernel runs on, with the packages installed there; data frames and matplotlib figures show as usual.
 `%%c` compiles a C program, or just statements, with FTLC; it shares nothing with other cells. [Details](docs/design.md#other-languages)
+
+### Rust, Swift, Go, Objective-C and other compiled languages
+
+With their compiler installed, `%%rust`, `%%swift`, `%%go`, `%%objc`, `%%objc++`, `%%clang`, `%%clang++`, `%%gcc`, `%%g++` and `%%asm` cells work too, with
+compiler options after the name. Statements run as a program; no `main` is needed. On macOS, a cell that exports C functions gives them to C++:
+
+```
+%%rust -O
+#[no_mangle] pub extern "C" fn total(p: *const f64, n: usize) -> f64 {
+    unsafe { std::slice::from_raw_parts(p, n) }.iter().sum()
+}
+```
+```cpp
+std::vector<double> v{1, 2, 3.5};
+total(v.data(), v.size())      // 6.5, the vector is not copied
+```
+
+`%%clang++ -framework Accelerate` reaches libraries that FTLC cannot link. `%%fortran`, `%%d`, `%%ada`, `%%modula2` and `%%cobol` run programs and are
+not tested yet. [Details](docs/design.md#other-compilers)
 
 ## Agents
 

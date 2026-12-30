@@ -21,6 +21,8 @@ static void hook_exit(int code) {
     cell_code = code;
     longjmp(cell_exit, 1);
 }
+// Programs that use functions of the system beyond FTLC's own end with exit(). What is registered with atexit belongs to this process and has to wait.
+static void hook_flush_exit(int code) { fflush(NULL), hook_exit(code); }
 static int hook_isatty(int fd) { return fd == 1 || fd == 2 || isatty(fd); }  // line-buffered: output streams
 
 static uint64_t uleb(const uint8_t** p) {
@@ -94,6 +96,7 @@ static entry_fn load(const char* path, const char** err) {
             case BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB: a = seg[im]->vmaddr + slide + uleb(&p); break;
             case BIND_OPCODE_DO_BIND: {
                 void* v = !strcmp(sym, "__exit") ? (void*)hook_exit
+                        : !strcmp(sym, "_exit") ? (void*)hook_flush_exit
                         : !strcmp(sym, "_isatty") ? (void*)hook_isatty : dlsym(RTLD_DEFAULT, sym + 1);
                 if (!v) return *err = "unresolved import", NULL;
                 *(void**)a = v, a += 8;

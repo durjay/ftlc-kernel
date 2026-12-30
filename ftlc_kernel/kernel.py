@@ -94,7 +94,7 @@ class FtlcKernel(Kernel):
                 self._text("stderr", "\n".join(s.forgotten[n] for n in r.not_kept if n in s.forgotten) + "\n")
             return dict(ok, ftlc=info)
         e = r.error
-        tb = shown if r.status == "compile_error" else shown + [f"{RED}{e['name']}{OFF}: {e['message']}"]
+        tb = shown if r.status == "compile_error" and shown else shown + [f"{RED}{e['name']}{OFF}: {e['message']}"]
         if r.fixed_code: tb.append(f"{BOLD}suggested fix:{OFF}\n{r.fixed_code}")
         err = dict(ename=e["name"], evalue=e["message"], traceback=tb)
         # The whole result travels with the error, so an agent on the Jupyter protocol needs no text parsing.
@@ -136,7 +136,7 @@ class FtlcKernel(Kernel):
         elif words[0] == "%vars":
             self._text("stdout", "".join(f"{k} = {v}\n" for k, v in s.inspect_state().items()))
         else:
-            msg = f"unknown magic {words[0]}; there are %vars, %flags [options], %reset, and %%c, %%sql, %%js, %%lua, %%py at the start of a cell"
+            msg = f"unknown magic {words[0]}; there are %vars, %flags [options], %reset, and %%c, %%sql, %%js, %%lua, %%py, %%rust, %%swift, %%go, %%objc, ... at the start of a cell"
             err = dict(ename="UnknownMagic", evalue=msg, traceback=[msg])
             self.send_response(self.iopub_socket, "error", err)
             return dict(err, status="error", execution_count=self.execution_count)

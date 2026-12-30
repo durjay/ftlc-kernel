@@ -112,7 +112,7 @@ def test_results_into_cpp(x):
     assert x("n + 1") == "43" and x("%%lua\nn + 1") == "43"
     x("%%js bad\n[1, 'a']", "runtime_error")
     assert "mixes numbers and text" in x.r.error["message"]
-    x("%%js bad\nlet q = 1", "runtime_error"), x("%%js class\n1", "runtime_error"), x("%%rust\n1", "runtime_error")
+    x("%%js bad\nlet q = 1", "runtime_error"), x("%%js class\n1", "runtime_error"), x("%%kotlin\n1", "runtime_error")
 
 
 def test_plots_from_every_language(x):

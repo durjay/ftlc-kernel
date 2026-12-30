@@ -3,11 +3,11 @@
 Front ends (Jupyter, the agent interface) only call Session.execute().
 """
 from __future__ import annotations
-import codecs, hashlib, json, os, re, select, shutil, signal, socket, sqlite3, subprocess, sys, tempfile, threading, time
+import codecs, hashlib, json, os, re, select, shlex, shutil, signal, socket, sqlite3, subprocess, sys, tempfile, threading, time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
-from . import fastsql, languages, names as short, plot, scene
+from . import fastsql, languages, names as short, native, plot, scene
 from .complete import NOT_MEMBERS, STD, place, receiver
 from .split import Incomplete, Item, idents, split
 
@@ -128,7 +128,8 @@ class Session:
         self.out_r, out_w = os.pipe()
         self.err_r, err_w = os.pipe()
         self.proc = subprocess.Popen([str(self.runner), str(theirs.fileno())], stdin=subprocess.DEVNULL, stdout=out_w,
-                                     stderr=err_w, pass_fds=[theirs.fileno()], start_new_session=True)
+                                     stderr=err_w, pass_fds=[theirs.fileno()], start_new_session=True,
+                                     env={**os.environ, "OBJC_DISABLE_INITIALIZE_FORK_SAFETY": "YES"})      # %%objc in a process that forks before each cell
         os.close(out_w), os.close(err_w), theirs.close()
         os.set_blocking(self.out_r, False), os.set_blocking(self.err_r, False)
         self.ctl, self.buf, self.pid, self.snapshot = ours, bytearray(), self.proc.pid, True
@@ -226,6 +227,7 @@ class Session:
         if '#include "plot.hpp"' in extra:
             at = "".join(f'{{{c_text(k)}, {v!r}}}, ' for k, v in self.at.items())
             lines.append(f"namespace __jup {{ const Input inputs[] = {{{at}{{nullptr, 0}}}}; }}")
+        if any("jup_native" in e.item.ids for e in [*old, *body]): lines.append('#include "native.hpp"')
         if any("__jrec" in e.item.ids for e in body): lines.append('#include "replay.hpp"')
         if any("__jup" in e.item.ids for e in body): lines.append('#include "sql.hpp"')
         if any(e.item.ids & {"jup_share", "jup_load"} or e.item.kind == "expr" for e in body): lines.append('#include "share.hpp"')
@@ -373,7 +375,7 @@ class Session:
         try:
             if m := languages.MAGIC.match(code): r = self._other_language(m, code[m.end():], on_output, show, rich, cell_id, trial)
             else: r = self._execute(code, on_output, show, cell_id, keep, trial)
-            if cell_id and keep and not trial and not r.held and r.status in ("ok", "runtime_error"): self._note_uses(code, cell_id, r)
+            if cell_id and keep and not trial and not r.held and r.status in ("ok", "runtime_error"): self._note_uses("" if m and native.find(m.group(1)) else code, cell_id, r)      # those use nothing of others
             return r
         finally:
             if trial:
@@ -384,6 +386,7 @@ class Session:
     def _other_language(self, magic, code, on_output, on_display, on_rich, cell_id, trial) -> Result:
         """A cell that starts with %%sql, %%js, %%lua or %%py."""
         if magic.group(1) == "c" and not magic.group(2).strip(): return self._c("\n" * magic.group(0).count("\n") + code, on_output, on_display, trial)
+        if native.find(magic.group(1)): return self._native(magic.group(1), magic.group(2), "\n" * magic.group(0).count("\n") + code, on_output, on_display, cell_id, trial)
         t0 = time.perf_counter()
         self.count += 1
         res = Result(cell=f"In[{self.count}]")
@@ -392,7 +395,7 @@ class Session:
             res.status, res.error = status, dict(name=name, message=message)
             return res
         language, target = languages.NAMES.get(magic.group(1)), magic.group(2).strip()
-        if not language: return failed("UnknownLanguage", f"unknown language %%{magic.group(1)}; there are %%c, %%sql, %%js, %%lua and %%py, and cells without one are C++")
+        if not language: return failed("UnknownLanguage", f"unknown language %%{magic.group(1)}; there are %%c, %%sql, %%js, %%lua, %%py, {', '.join('%%' + n for n in native.LANGUAGES)}, and cells without one are C++")
         if target and (not re.fullmatch(r"[A-Za-z_]\w*", target) or target in languages.KEYWORDS):
             return failed("BadName", f"'{target}' cannot be the name of a C++ variable; after %%{magic.group(1)} comes the variable that takes the result, or nothing")
         live = {n for e in self.entries if e.item.kind in ("var", "bind") for n in e.item.var.get("names", [e.item.name])}
@@ -574,6 +577,64 @@ class Session:
         elif ok: self._run(res, on_output, on_display, trial)
         res.timing_ms["total"] = round((time.perf_counter() - t0) * 1e3, 2)
         return res
+
+    def _native(self, name, options, code, on_output, on_display, cell_id, trial) -> Result:
+        """A cell for another compiler, see native.py."""
+        t0 = time.perf_counter()
+        self.count += 1
+        res = Result(cell=f"In[{self.count}]")
+
+        def end(status="ok", name="", message=""):
+            res.status, res.error = status, dict(name=name, message=message) if name else None
+            res.timing_ms["total"] = round((time.perf_counter() - t0) * 1e3, 2)
+            return res
+        name = native.ALSO.get(name, name)
+        language = native.find(name)
+        try: options = shlex.split(options)
+        except ValueError as x: return end("compile_error", "BadOptions", f"the options after %%{name}: {x}")
+        if not (compiler := native.tool(language.compilers)):
+            return end("compile_error", "NoCompiler", f"no compiler for {language.title} found ({' or '.join(language.compilers)}); it comes with {language.get}")
+        if not code.strip(): return end()
+        unit = native.read(name, code, res.cell)
+        if unit.library:
+            if sys.platform == "linux": return end("compile_error", "NoLibrary", f"on Linux, C++ cells cannot call {language.title} yet; give the cell a main to run it as a program")
+            if not unit.functions:
+                why = f"{', '.join(unit.skipped)}: parameters and result must be numbers or pointers to them" if unit.skipped else \
+                      "say its type in a comment, such as // int add(int, int);" if name == "asm" else 'in C++, it must be extern "C"' if name.endswith("++") else "there is none"
+                return end("compile_error", "NoFunction", f"the cell has neither a main nor a function that C++ can call: {why}")
+            for f in unit.skipped: res.warnings.append(f"{res.cell}: C++ cannot call '{f}'; parameters and result must be numbers or pointers to them")
+        place, made = self.dir / "native", native.key(name, compiler, unit, options, res.cell)
+        place.mkdir(exist_ok=True)
+        out = place / (made or f"new{time.monotonic_ns()}") / "cell"      # a program may show its own name
+        if not out.exists():
+            source = place / f"cell{language.ext}"
+            source.write_text(unit.text)
+            with tempfile.TemporaryDirectory(dir=place) as work:      # compilers leave files beside the result
+                new = Path(work) / "cell"
+                p = self.compiler = subprocess.Popen(native.command(name, compiler, unit, options, str(source), str(new)), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                                     text=True, errors="replace", cwd=work if name == "ada" else None)
+                if self.interrupted: p.kill()
+                said, _ = p.communicate()
+                self.compiler = None
+                res.timing_ms["compile"] = round((time.perf_counter() - t0) * 1e3, 2)
+                if self.interrupted: return end("interrupted", "Interrupted", "stopped while compiling; the cell did not run")
+                said = native.tidy(said, source, res.cell)
+                if p.returncode or not new.exists():
+                    return end("compile_error", "CompileError", said or f"{os.path.basename(compiler)} ended with exit code {p.returncode}")
+                if said: on_output("stderr", said + "\n")
+                out.parent.mkdir(exist_ok=True)
+                new.rename(out)
+        if unit.library:
+            self.count -= 1
+            made = self._execute(native.wrappers(str(out), unit.functions), on_output, on_display, cell_id, True, trial)
+            made.timing_ms["compile"], made.warnings = round(made.timing_ms.get("compile", 0) + res.timing_ms.get("compile", 0), 2), res.warnings
+            return made
+        t1 = time.perf_counter()
+        code = native.run(str(out), on_output, self.wake_r, lambda: self.interrupted)
+        res.timing_ms["run"] = round((time.perf_counter() - t1) * 1e3, 2)
+        if self.interrupted: return end("interrupted", "Interrupted", "the program was stopped")
+        if code < 0: return end("crash", "Crash", f"the program ended with signal {-code} ({signal.strsignal(-code)}); the session is not affected")
+        return end("runtime_error", "ExitCode", f"the program ended with exit code {code}") if code else end()
 
     def _read(self, code: str, cell: str, owner: str) -> list[Entry]:
         """The items of a cell, numbered."""

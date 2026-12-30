@@ -27,6 +27,7 @@ Starting a new binary instead of loading it would add about 100 ms per cell on m
 | `replay.py`, `replay.hpp` | Records each change of a variable |
 | `fastsql.py`, `sql.hpp` | Scans of C++ containers for SQL cells |
 | `languages.py`, `worker.py`, `share.hpp`, `prelude.js`, `prelude.lua` | SQL, JavaScript and Lua cells |
+| `native.py`, `native.hpp` | Cells for other compilers |
 | `kernel.py` | Jupyter kernel |
 | `labextension/` | JupyterLab extension for dragging numbers: one plain JavaScript file, no build |
 | `mcp_server.py`, `__main__.py` | MCP server; JSON-lines interface for agents |
@@ -127,6 +128,23 @@ While a number is dragged, the extension sends the cell again each time the text
 - Trials compile at `-O0`, which is faster, except for cells that ran longer than 10 ms that way.
 - Only cells that show a plot react to plain dragging, because every step runs the cell. Alt allows it in the others.
 - With live threads there is no process to return to, so trials are refused.
+
+## Other compilers
+
+FTLC does not link objects of other compilers. So a cell of another language is one of two things, and `native.py` decides which by reading its tokens:
+
+- **A program** runs in a process of its own and shares nothing. Rust, Go, C, C++ and Objective-C statements without a `main` are put in one; Go gets the
+  imports of common packages it uses.
+- **A library**, if the cell exports C functions: `#[no_mangle] pub extern "C" fn` in Rust, `@_cdecl` in Swift, functions in C and Objective-C, `extern "C"` in C++,
+  and in assembly a comment with the type, `// int add(int, int);`. The runner loads it, and the session gets a C++ function for each. A call costs what a
+  call through a pointer costs. Parameters and results are numbers and pointers to numbers. Variables of the library live on between cells until its code changes.
+
+Limits:
+
+- Libraries work on macOS only. The Linux loader keeps thread-local storage of the C library away from cells, which other languages need.
+- Go is only for programs: its runtime starts threads, and with those a session has no snapshots.
+- The first build takes 0.1 to 1 second, depending on the compiler. The same code is not built twice in a session, unless it includes other files.
+- Fortran, D, Ada, Modula-2 and COBOL follow the documentation of their compilers; nobody has run them here.
 
 ## Replay
 

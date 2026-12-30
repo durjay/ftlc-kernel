@@ -110,7 +110,7 @@
       .ftlc-vars .ftlc-now s { font-weight: 400; opacity: .6; margin-right: 6px; }
       .ftlc-history { position: relative; height: 26px; cursor: pointer; }
       .ftlc-history svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-      .ftlc-history path { fill: none; stroke: var(--jp-brand-color1); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+      .ftlc-history path { fill: none; stroke: #338ced; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
       .ftlc-history div { position: absolute; top: -1px; bottom: -1px; right: 0; border-left: 2px solid var(--jp-warn-color1, #f57c00); background: color-mix(in srgb, var(--jp-layout-color1) 60%, transparent); }
       .ftlc-scene { font: var(--jp-ui-font-size1, 13px) var(--jp-ui-font-family, sans-serif); font-variant-numeric: tabular-nums; color: var(--jp-ui-font-color1); width: max-content; max-width: 100%; }
       .ftlc-scene canvas { display: block; max-width: 100%; outline: none; }
@@ -135,12 +135,13 @@
     let drag = null, range = null, aim = null;
 
     // Cells in another language get its colors.
-    const CPP = "text/x-c++src", MIME = { sql: "text/x-sql", js: "text/javascript", javascript: "text/javascript", lua: "text/x-lua", c: "text/x-csrc", py: "text/x-python", python: "text/x-python" };
+    const CPP = "text/x-c++src", MIME = { sql: "text/x-sql", js: "text/javascript", javascript: "text/javascript", lua: "text/x-lua", c: "text/x-csrc", py: "text/x-python", python: "text/x-python", clang: "text/x-csrc", gcc: "text/x-csrc", objc: "text/x-objectivec", "objc++": "text/x-objectivec++",
+          swift: "text/x-swift", rust: "text/x-rustsrc", go: "text/x-go", asm: "text/x-gas", fortran: "text/x-fortran", d: "text/x-d", cobol: "text/x-cobol", modula2: "text/plain", ada: "text/plain" };
     const color = panel => {
       if (!isOurs(panel.sessionContext.session?.kernel, () => color(panel)) || panel.isDisposed) return;
       for (const { model } of panel.content.widgets) {
         if (model.type !== "code") continue;
-        const mime = MIME[/^\s*%%(\w+)/.exec(model.sharedModel.getSource().slice(0, 100))?.[1]] ?? CPP;
+        const mime = MIME[/^\s*%%([\w+-]+)/.exec(model.sharedModel.getSource().slice(0, 100))?.[1]] ?? CPP;
         if (model.mimeType !== mime && (mime !== CPP || Object.values(MIME).includes(model.mimeType))) model.mimeType = mime;
       }
     };

@@ -8,7 +8,7 @@ import html, os, re, select, signal, socket, struct, subprocess, sys, time
 from dataclasses import dataclass
 from multiprocessing.connection import Connection
 
-MAGIC = re.compile(r"\s*%%(\w+)[ \t]*([^\n]*)(\n|$)")
+MAGIC = re.compile(r"\s*%%([\w+-]+)[ \t]*([^\n]*)(\n|$)")
 NAMES = {"sql": "sql", "js": "js", "javascript": "js", "lua": "lua", "py": "py", "python": "py"}
 TITLE = {"sql": "SQL", "js": "JavaScript", "lua": "Lua", "py": "Python"}
 MIME = "application/x-jup-share"
