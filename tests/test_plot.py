@@ -12,7 +12,7 @@ def run():
 
     def go(code, cell_id="", status="ok"):
         got = []
-        r = s.execute(code, cell_id=cell_id, on_plot=got.append)
+        r = s.execute(code, cell_id=cell_id, on_rich=got.append)
         assert r.status == status, (r.status, r.error, r.diagnostics)
         for p in got: ET.fromstring(p.svg())
         return got if len(got) != 1 else got[0]
@@ -63,7 +63,7 @@ def test_the_curve_before(run):
     assert run("plot([](double x) { return x * 2; }, 0, 5)", "c").before is None
     assert run("plot([](double x) { return x; }, 0, 5)", "other").before is None
     trials = []
-    for k in (3, 4): run.session.execute(f"plot([](double x) {{ return x * {k}; }}, 0, 5)", cell_id="c", on_plot=trials.append, trial=True)
+    for k in (3, 4): run.session.execute(f"plot([](double x) {{ return x * {k}; }}, 0, 5)", cell_id="c", on_rich=trials.append, trial=True)
     assert [p.before.points[-1] for p in trials] == [(5, 10)] * 2             # both against the last real run
     run.session.reset()
     assert run("plot([](double x) { return x; }, 0, 5)", "c").before is None

@@ -61,17 +61,36 @@
     document.body.append(mark, label);
     let drag = null;
 
+    // Cells in another language get its colors.
+    const CPP = "text/x-c++src", MIME = { sql: "text/x-sql", js: "text/javascript", javascript: "text/javascript", lua: "text/x-lua" };
+    const color = panel => {
+      if (!isOurs(panel.sessionContext.session?.kernel, () => color(panel)) || panel.isDisposed) return;
+      for (const { model } of panel.content.widgets) {
+        if (model.type !== "code") continue;
+        const mime = MIME[/^\s*%%(\w+)/.exec(model.sharedModel.getSource().slice(0, 100))?.[1]] ?? CPP;
+        if (model.mimeType !== mime && (mime !== CPP || Object.values(MIME).includes(model.mimeType))) model.mimeType = mime;
+      }
+    };
+    const watch = panel => {
+      panel.content.modelContentChanged.connect(() => color(panel));
+      panel.sessionContext.statusChanged.connect(() => color(panel));
+    };
+    tracker.forEach(watch), tracker.widgetAdded.connect((_, panel) => watch(panel));
+
+    function isOurs(kernel, then) {      // known a moment after the first question
+      if (kernel && !ours.has(kernel)) {
+        ours.set(kernel, false);
+        kernel.info.then(i => { ours.set(kernel, i.implementation === "ftlc-kernel"); then?.(); }, () => {});
+      }
+      return kernel && ours.get(kernel);
+    }
+
     // The number under the mouse, if its cell may be dragged: one that shows a plot, or any with Alt.
     function target(e) {
       const content = e.target instanceof Element && e.target.closest(".jp-CodeCell .cm-content");
       const panel = content && tracker.find(p => p.node.contains(content));
       const kernel = panel?.sessionContext.session?.kernel;
-      if (!kernel) return null;
-      if (!ours.has(kernel)) {
-        ours.set(kernel, false);
-        kernel.info.then(i => ours.set(kernel, i.implementation === "ftlc-kernel"));
-      }
-      if (!ours.get(kernel)) return null;
+      if (!isOurs(kernel)) return null;
       const cell = panel.content.widgets.find(c => c.node.contains(content));
       const plots = o => o.output_type === "display_data" && o.metadata?.ftlc_plot;
       if (!cell || !(e.altKey || cell.model.outputs.toJSON().some(plots))) return null;
@@ -125,7 +144,7 @@
         const good = content.status === "ok";
         if (good) show(d.cell, outputs);
         const ms = content.ftlc?.timing_ms.total;
-        label.textContent = (good ? `compiled + ran ${ms.toFixed(0)} ms` : content.ename ?? "stopped") + ` · ${d.runs} run${d.runs > 1 ? "s" : ""}`;
+        label.textContent = (good ? `${content.ftlc.timing_ms.compile ? "compiled + " : ""}ran ${ms.toFixed(0)} ms` : content.ename ?? "stopped") + ` · ${d.runs} run${d.runs > 1 ? "s" : ""}`;
         place(d);
       }, () => {}).then(() => { d.running = null; if (!d.over) pump(d); });
     }

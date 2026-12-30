@@ -15,7 +15,10 @@ IMAGE_LIMIT = 4_000_000                                              # bytes of 
 GUIDE = """A live C++23 session. Variables, functions, types and includes stay between calls, so build up in small steps and do not
 repeat earlier code. No main() is needed: statements run directly, and a last expression without ';' shows its value.
 Defining something again replaces it, also for functions that use it. If a call fails to compile, crashes or runs too long, the
-session is as it was before the call, so just try again."""
+session is as it was before the call, so just try again.
+Code that starts with a line %%sql, %%js or %%lua is in that language, with a session of its own that lasts too. It can read the C++
+variables it names: SQL sees a vector of structs as a table and :name as a value. '%%sql best' (or js, lua) stores the result in a new
+C++ variable 'best', a vector of structs 'best_row' for rows. Tables, plots and console output work in all of them."""
 
 
 class Capped:
@@ -118,7 +121,7 @@ class Server:
 
         def work(s):
             nonlocal r
-            r = s.execute(code, lambda name, t: text[name].add(t), display, on_plot=lambda p: display("text/plain;plot", p.text().encode()))
+            r = s.execute(code, lambda name, t: text[name].add(t), display, on_rich=lambda x: display(f"text/plain;{type(x).__name__.lower()}", x.text().encode()))
         late = await self.use(work, max(0.1, min(timeout_seconds, 3600)))
         if late and r.status == "interrupted": r.error = dict(name="Timeout", message=f"stopped after {timeout_seconds:g} s; {r.error['message']}")
         parts, images = [report(code, r)], []
@@ -126,7 +129,7 @@ class Server:
             if data is None: parts.append(f"[{mime}: too large to return]")
             elif mime in IMAGES: images.append(ImageContent(type="image", data=base64.b64encode(data).decode(), mime_type=mime))
             elif mime.startswith(("text/", "image/svg")) or mime.endswith("json"):
-                parts.append(f"{dict([("text/plain;result", "value"), ("text/plain;plot", "plot")]).get(mime, mime)}:\n{capped(data.decode(errors='replace'))}")
+                parts.append(f"{dict([("text/plain;result", "value"), ("text/plain;plot", "plot"), ("text/plain;table", "table")]).get(mime, mime)}:\n{capped(data.decode(errors='replace'))}")
             else: parts.append(f"[{mime}: {len(data)} bytes]")
         parts += [f"{name}:\n{t}" for name, t in text.items() if t.size]
         return CallToolResult(content=[TextContent(type="text", text="\n".join(parts)), *images], is_error=r.status != "ok")

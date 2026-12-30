@@ -96,6 +96,8 @@ class Plot:
         if not self.good: out.append(f'<text x="{(WIDTH + left) / 2:.0f}" y="{HEIGHT / 2:.0f}" text-anchor="middle">no finite values to draw</text>')
         return "".join(out) + "</svg>"
 
+    def bundle(self) -> dict: return {"image/svg+xml": self.svg(), "text/plain": self.text()}
+
     def text(self, samples: int = 11) -> str:
         """The plot in words, with a few of its points."""
         if not self.good: return f"plot of {self.count} points, none of which can be drawn"

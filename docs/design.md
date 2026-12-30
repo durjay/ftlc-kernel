@@ -23,6 +23,7 @@ Starting a new binary instead of loading it would add about 100 ms per cell on m
 | `plot.hpp`, `plot.py` | `plot`: the cell samples and sends numbers, Python draws the SVG |
 | `runner.c`, `runner_macos.h`, `runner_linux.h` | The live process and the loaders |
 | `complete.py` | Member completion: finds the expression before the cursor and where to ask about it |
+| `languages.py`, `worker.py`, `share.hpp`, `prelude.js`, `prelude.lua` | SQL, JavaScript and Lua cells |
 | `kernel.py` | Jupyter kernel |
 | `labextension/` | JupyterLab extension for dragging numbers: one plain JavaScript file, no build |
 | `mcp_server.py`, `__main__.py` | MCP server; JSON-lines interface for agents |
@@ -58,6 +59,26 @@ Starting a new binary instead of loading it would add about 100 ms per cell on m
 - `plot.hpp` is compiled only into programs that say `plot`. A `plot` of your own hides it; `jup::plot` always works.
 - The kernel keeps the last plots of each cell, and shows the curve from before the last change in grey.
 - The MCP server gives the range, the extremes and a few points in words in place of the picture.
+
+## Other languages
+
+`%%sql`, `%%js` and `%%lua` cells run in one Python process beside the C++ session, with SQLite, QuickJS and Lua 5.4 inside. It forks before
+each cell like the runner does, so a crash, an interrupt or a trial leaves it as it was. A cell takes about 1 ms, or 25 ms if it reads C++
+variables, because reading them compiles a small program. 100,000 structs take about 100 ms.
+
+C++ is the hub: the languages do not see each other's variables.
+
+- **Reading.** The engine looks for names of C++ variables in the cell and sends those as JSON. The names and types of struct fields come
+  from FTLC. What arrives is a copy: changing it is an error in SQL and JavaScript, and is lost in Lua.
+- **SQL** sees a container as a table: one column per field, `value` for plain elements, `key` first for a map. Nested values are JSON text.
+  `:name` is the value of a C++ variable.
+- **Storing.** After `%%js name`, the value of the last expression (in SQL the last rows) becomes the C++ variable `name`. Its type follows from
+  the values: `long long`, `double`, `bool`, `std::string`, `std::vector`, a struct for objects, `std::optional` where some are missing.
+  Values that mix numbers and text have no such type and are an error. An empty result has text columns.
+- **Own names win.** If the language has a variable or table of the same name, it uses that one.
+- JavaScript has no browser or Node functions: no `fetch`, timers or modules. `let`, `const` and `class` at the top of a cell act like `var`, so a
+  cell can run again. Whole numbers above 2^53 from C++ are rounded there.
+- C++ functions cannot be called from the other languages.
 
 ## Dragging numbers
 

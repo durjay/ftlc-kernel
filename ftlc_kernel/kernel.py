@@ -4,6 +4,7 @@ import base64, json
 from ipykernel.kernelbase import Kernel
 from . import __version__
 from .engine import Session
+from .plot import Plot
 
 RED, BOLD, DIM, OFF = "\x1b[31m", "\x1b[1m", "\x1b[2m", "\x1b[0m"
 
@@ -40,7 +41,7 @@ class FtlcKernel(Kernel):
         s = self.session_cpp
         ok = dict(status="ok", execution_count=self.execution_count, payload=[], user_expressions={})
         if not code.strip(): return ok
-        if code.lstrip().startswith("%"): return self._magic(code.strip(), ok)
+        if code.lstrip().startswith("%") and not code.lstrip().startswith("%%"): return self._magic(code.strip(), ok)
 
         def display(mime, data):
             if silent: return
@@ -55,14 +56,14 @@ class FtlcKernel(Kernel):
             else: value = base64.b64encode(data).decode()
             self.send_response(self.iopub_socket, "display_data", dict(data={mime: value}, metadata={}))
 
-        def plot(p):
-            if not silent: self.send_response(self.iopub_socket, "display_data", dict(data={"image/svg+xml": p.svg(), "text/plain": p.text()}, metadata=dict(ftlc_plot=True)))
+        def rich(x):
+            if not silent: self.send_response(self.iopub_socket, "display_data", dict(data=x.bundle(), metadata=dict(ftlc_plot=True) if isinstance(x, Plot) else {}))
 
         s.count = self.execution_count - 1               # diagnostics name the cell as the notebook shows it
         # While a number is dragged (labextension/static/lab.js), a cell should compile fast, unless its own work takes longer than that saves.
         trial, flags = bool((cell_meta or {}).get("ftlc_trial")), s.flags
         if trial and cell_id not in self.slow: s.flags = [f for f in flags if not f.startswith("-O")] + ["-O0"]
-        try: r = s.execute(code, (lambda n, t: None) if silent else self._text, display, cell_id or "", on_plot=plot, trial=trial)
+        try: r = s.execute(code, (lambda n, t: None) if silent else self._text, display, cell_id or "", on_rich=rich, trial=trial)
         finally: s.flags = flags
         if trial and r.timing_ms.get("run", 0) > 10: self.slow.add(cell_id)
         cell = f"In[{self.execution_count}]"
@@ -93,7 +94,7 @@ class FtlcKernel(Kernel):
         elif words[0] == "%vars":
             self._text("stdout", "".join(f"{k} = {v}\n" for k, v in s.inspect_state().items()))
         else:
-            msg = f"unknown magic {words[0]}; there are %vars, %flags [options], %reset"
+            msg = f"unknown magic {words[0]}; there are %vars, %flags [options], %reset, and %%sql, %%js, %%lua at the start of a cell"
             err = dict(ename="UnknownMagic", evalue=msg, traceback=[msg])
             self.send_response(self.iopub_socket, "error", err)
             return dict(err, status="error", execution_count=self.execution_count)

@@ -6,7 +6,7 @@ Cells take about 25 ms (Apple M5 Pro), variables stay alive between them, and a 
 Runs on Apple silicon macOS and x86-64 Linux, with FTLC 0.5.5 and a C compiler (`cc`). Design and limits: [docs/design.md](docs/design.md).
 
 ```sh
-uv venv -p 3.12 && uv pip install -e '.[test]' jupyterlab
+uv venv -p 3.12 && uv pip install -e '.[languages,test]' jupyterlab
 .venv/bin/ftlc-kernel install          # adds the "C++23 (FTLC)" kernel and its JupyterLab extension for your user
 .venv/bin/jupyter lab
 ```
@@ -20,6 +20,27 @@ classes with virtual functions last one cell. Choose the compiler with `ftlc-ker
 - Tab after `.` or `->` lists members, also of local variables in the cell you are typing.
 - `%vars` lists live variables, `%flags -O3` sets compiler options, `%reset` starts over.
 - `<ftl/debug.h>`, `<string>`, `<vector>`, `<memory>` and `<iostream>` need no include.
+
+## SQL, JavaScript and Lua
+
+A cell that starts with `%%sql`, `%%js` or `%%lua` is in that language and reads the C++ variables it names. A name after it stores the
+result in a C++ variable with a matching type:
+
+```cpp
+struct Point { std::string label; double x; };
+std::vector<Point> points{{"a", 1.5}, {"b", 2.5}, {"a", 3.5}};
+double low = 1;
+```
+```
+%%sql means
+select label, avg(x) as mean from points where x > :low group by label
+```
+```cpp
+means[0].mean      // means is a std::vector<means_row>
+```
+
+SQL is SQLite and always there; JavaScript (QuickJS) and Lua 5.4 come with the `languages` extra. Each keeps its own tables and variables
+between cells. `plot` works in JavaScript and Lua too. [Details](docs/design.md#other-languages)
 
 ## Agents
 

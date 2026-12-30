@@ -7,7 +7,7 @@ import codecs, hashlib, json, os, re, select, shutil, signal, socket, subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
-from . import plot
+from . import languages, plot
 from .complete import NOT_MEMBERS, STD, place, receiver
 from .split import Incomplete, Item, idents, split
 
@@ -74,6 +74,7 @@ class Session:
         self.stable = self._has_number_file()
         self.proc = None
         self.compiler = None
+        self.worker: languages.Worker | None = None      # where SQL, JavaScript and Lua run; started when needed
         self.interrupted = False
         self.wake_r, self.wake_w = os.pipe()
         os.set_blocking(self.wake_r, False), os.set_blocking(self.wake_w, False)
@@ -108,9 +109,11 @@ class Session:
                                      stderr=err_w, pass_fds=[theirs.fileno()], start_new_session=True)
         os.close(out_w), os.close(err_w), theirs.close()
         os.set_blocking(self.out_r, False), os.set_blocking(self.err_r, False)
-        self.ctl, self.buf, self.pid, self.snapshot = ours, b"", self.proc.pid, True
+        self.ctl, self.buf, self.pid, self.snapshot = ours, bytearray(), self.proc.pid, True
 
     def _stop(self):
+        if self.worker: self.worker.close()
+        self.worker = None
         if self.proc is None: return
         self.ctl.close()
         for p in {self.pid, self.proc.pid}:
@@ -199,6 +202,7 @@ class Session:
             lines.append('#include "plot.hpp"')
             # Plain `plot` works too, unless the session has something of that name.
             if not any("plot" in e.item.var.get("names", [e.item.name]) for e in every): lines.append("using jup::plot;")
+        if any(e.item.ids & {"jup_share", "jup_load"} for e in body): lines.append('#include "share.hpp"')
 
         # FTLC names a lambda after the tokens of the declaration around it and the file name where that declaration
         # starts. So generated lines always say "session", and code compiled again later keeps its names. Their line
@@ -302,14 +306,19 @@ class Session:
 
     def execute(self, code: str, on_output: Callable[[str, str], None] = lambda s, t: None,
                 on_display: Callable[[str, bytes], None] = lambda m, d: None, cell_id: str = "", keep: bool = True,
-                on_plot: Callable[[plot.Plot], None] | None = None, trial: bool = False) -> Result:
+                on_rich: Callable[[plot.Plot | languages.Table], None] | None = None, trial: bool = False) -> Result:
         """Run one cell. SIGINT stops it, when called on the main thread; interrupt() does from anywhere.
-        A plot goes to on_plot, or as SVG to on_display. A trial runs the cell and then puts the session back as it was."""
+        A plot or table goes to on_rich, or as SVG or HTML to on_display. A trial runs the cell and then puts the session back as it was."""
         main = threading.current_thread() is threading.main_thread()
         self.interrupted = False
         try: os.read(self.wake_r, 4096)
         except BlockingIOError: pass
         before, drawn = signal.signal(signal.SIGINT, self.interrupt) if main else None, 0
+
+        def rich(x):
+            if on_rich: return on_rich(x)
+            mime, data = next(iter(x.bundle().items()))
+            on_display(mime, data.encode())
 
         def show(mime, data):
             nonlocal drawn
@@ -318,14 +327,90 @@ class Session:
             p = plot.Plot(mime, data, past[drawn] if drawn < len(past) else None)
             if not trial: past[drawn:drawn + 1] = [p]
             drawn += 1
-            on_plot(p) if on_plot else on_display("image/svg+xml", p.svg().encode())
+            rich(p)
         was = self.count, self.seq, self.slots, self.numbers.read_bytes() if trial and self.numbers.exists() else None
-        try: return self._execute(code, on_output, show, cell_id, keep, trial)
+        try:
+            if m := languages.MAGIC.match(code): return self._other_language(m, code[m.end():], on_output, show, rich, cell_id, trial)
+            return self._execute(code, on_output, show, cell_id, keep, trial)
         finally:
             if trial:
                 self.count, self.seq, self.slots, numbers = was
                 if numbers is not None: self.numbers.write_bytes(numbers)
             if main: signal.signal(signal.SIGINT, before if before is not None else signal.default_int_handler)
+
+    def _other_language(self, magic, code, on_output, on_display, on_rich, cell_id, trial) -> Result:
+        """A cell that starts with %%sql, %%js or %%lua."""
+        t0 = time.perf_counter()
+        self.count += 1
+        res = Result(cell=f"In[{self.count}]")
+
+        def failed(name, message, status="runtime_error"):
+            res.status, res.error = status, dict(name=name, message=message)
+            return res
+        language, target = languages.NAMES.get(magic.group(1)), magic.group(2).strip()
+        if not language: return failed("UnknownLanguage", f"unknown language %%{magic.group(1)}; there are %%sql, %%js and %%lua, and cells without one are C++")
+        if target and (not re.fullmatch(r"[A-Za-z_]\w*", target) or target in languages.KEYWORDS):
+            return failed("BadName", f"'{target}' cannot be the name of a C++ variable; after %%{magic.group(1)} comes the variable that takes the result, or nothing")
+        live = {n for e in self.entries if e.item.kind in ("var", "bind") for n in e.item.var.get("names", [e.item.name])}
+        # Variables go to SQL as tables, and also as values where the query says :name.
+        params = set(re.findall(r":([A-Za-z_]\w*)", code)) & live if language == "sql" else set()
+        tables, values, count = {}, {}, self.count
+        names = languages.words(re.sub(r":[A-Za-z_]\w*", "", code) if language == "sql" else code) & live
+        ask = [("table" if language == "sql" else "value", n) for n in sorted(names)] + [("value", n) for n in sorted(params)]
+        if ask:
+            def take(mime, data): (tables if mime.split(";")[1] == "table" else values).__setitem__(mime.split(";")[2], data.decode(errors="replace"))
+            self.count -= 1                  # the C++ parts have the name of this cell
+            got = self._execute("\n".join(f'jup_share("{k}", "{n}", {n});' for k, n in ask), on_output, take, "", False, False)
+            self.count = count
+            if got.status != "ok":
+                got.cell, got.diagnostics = res.cell, []
+                return got
+        if not self.worker: self.worker = languages.Worker()
+
+        def message(kind, *a):
+            if kind == "out": on_output(*a)
+            elif kind == "result": on_display("text/plain;result", a[0].encode(errors="replace"))
+            elif kind == "table": on_rich(languages.Table(*a))
+            else: on_display(*a)
+        request = dict(language=language, code=code, tables=tables, values=values, wanted=bool(target))
+        try: end = self.worker.run(request, self.wake_r, lambda: self.interrupted, message)
+        except (EOFError, OSError):
+            self.worker.close()
+            self.worker = None
+            return failed("Crash", f"the process for {languages.TITLE[language]} ended; its variables are lost, those of C++ are not", "crash")
+        if end[0] == "gone":
+            res.rolled_back = True
+            if self.interrupted: return failed("Interrupted", "the cell was stopped; the session is as it was before it", "interrupted")
+            return failed("Crash", f"the {languages.TITLE[language]} cell ended the process ({f"signal {-end[1]}" if end[1] < 0 else f"exit code {end[1]}"}); the session is as it was before it", "crash")
+        keep = False
+        try:
+            if end[0] == "error":
+                keep = not trial                 # like C++: what ran before the error stays
+                failed(end[1], end[2])
+            else:
+                res.timing_ms["run"] = round(end[1], 2)
+                if target:
+                    value = [dict(zip(languages.distinct(end[2][0]), r)) for r in end[2][1]] if language == "sql" else end[2]
+                    if value is None: return failed("NoValue", f"the cell has no value to store in '{target}'; end it with an expression")
+                    if value == []: res.warnings.append(f"{res.cell}: the result is empty, so its types are unknown and '{target}' holds text")
+                    if value == [] and language == "sql": value, columns = [{c: None for c in languages.distinct(end[2][0])}], True
+                    else: columns = False
+                    decl, data = languages.as_cpp(target, value)
+                    if columns: decl, data = decl.replace("std::optional<std::string>", "std::string"), b"\0" * 8
+                    path = self.dir / "result.bin"
+                    path.write_bytes(data)
+                    self.count -= 1
+                    got = self._execute(f'{decl}\njup_load({target}, "{path}");', on_output, on_display, cell_id, True, trial)
+                    self.count = count
+                    if got.status != "ok":
+                        got.cell, got.diagnostics = res.cell, []
+                        return got
+                    res.defined, res.warnings = got.defined, res.warnings + got.warnings
+                keep = not trial
+        except ValueError as e: failed("NoCppType", str(e))
+        finally: self.worker.end(keep)
+        res.timing_ms["total"] = round((time.perf_counter() - t0) * 1e3, 2)
+        return res
 
     def _read(self, code: str, cell: str, owner: str) -> list[Entry]:
         """The items of a cell, numbered."""
@@ -542,8 +627,8 @@ class Session:
             ev, a, b = self.buf[:n].split()
             end = n + 1 + int(a) + int(b)
             if len(self.buf) < end: return
-            x, y = self.buf[n + 1:n + 1 + int(a)], self.buf[n + 1 + int(a):end]
-            self.buf = self.buf[end:]
+            x, y = bytes(self.buf[n + 1:n + 1 + int(a)]), bytes(self.buf[n + 1 + int(a):end])
+            del self.buf[:end]
             yield ev.decode(), x, y
 
     def _run(self, res: Result, on_output, on_display, trial=False) -> str | None:
@@ -605,7 +690,7 @@ class Session:
     def members(self, code: str, pos: int) -> tuple[int, list[str]] | None:
         """Completions after `expr.` or `expr->` at the cursor: where the name starts, and the members FTLC accepts there.
         None if the cursor is not after one; an empty list if FTLC cannot tell. Runs nothing and changes nothing."""
-        found = receiver(code, pos)
+        found = None if languages.MAGIC.match(code) else receiver(code, pos)
         if not found: return None
         before, expr, dot, at = found
         head, tail = place(code, before)
@@ -660,6 +745,7 @@ class Session:
         return out
 
     def is_complete(self, code: str) -> str:
+        if languages.MAGIC.match(code): return "complete"
         try: split(code)
         except Incomplete: return "incomplete"
         return "complete"

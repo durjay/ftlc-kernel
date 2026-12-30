@@ -73,7 +73,8 @@ class Page:
 def lab(tmp_path_factory):
     d = tmp_path_factory.mktemp("lab")
     install(["--prefix", str(d)])
-    cells = [PLOT, "std::vector<int> v{1};", "v.push_back(7); v", "v", "plot([](double x) { return x-3; });\n// 5.5\nstd::string s = \"6.5\";"]
+    cells = [PLOT, "std::vector<int> v{1};", "v.push_back(7); v", "v", "plot([](double x) { return x-3; });\n// 5.5\nstd::string s = \"6.5\";",
+             "%%sql\nselect value from v where value > 2"]
     (d / "work").mkdir()
     (d / "work/a.ipynb").write_text(json.dumps(dict(nbformat=4, nbformat_minor=5, metadata=dict(kernelspec=dict(name="ftlc", display_name="C++23 (FTLC)", language="c++")),
         cells=[dict(cell_type="code", id=f"c{k}", source=c, metadata={}, outputs=[], execution_count=None) for k, c in enumerate(cells)])))
@@ -83,18 +84,18 @@ def lab(tmp_path_factory):
     # A server on this machine only, with a throwaway token.
     server = subprocess.Popen([sys.executable, "-m", "jupyterlab", "--no-browser", "--ip=127.0.0.1", f"--port={port}", "--IdentityProvider.token=test", f"--ServerApp.root_dir={d / 'work'}"],
                               env=env, stdout=log, stderr=log)
-    chrome = subprocess.Popen([CHROME, "--headless=new", "--no-first-run", "--remote-debugging-port=0", f"--user-data-dir={d / 'chrome'}", "--window-size=1100,1000", "about:blank"], stdout=log, stderr=log)
+    chrome = subprocess.Popen([CHROME, "--headless=new", "--no-first-run", "--remote-debugging-port=0", f"--user-data-dir={d / 'chrome'}", "--window-size=1100,1500", "about:blank"], stdout=log, stderr=log)
     try:
         at = wait(lambda: (d / "chrome/DevToolsActivePort").read_text().split()[0])
         page = Page(wait(lambda: next(p for p in json.load(urllib.request.urlopen(f"http://127.0.0.1:{at}/json")) if p["type"] == "page"))["webSocketDebuggerUrl"])
         wait(lambda: urllib.request.urlopen(f"http://127.0.0.1:{port}/api?token=test"))
         page.call("Page.navigate", url=f"http://127.0.0.1:{port}/lab/tree/a.ipynb?token=test")
-        wait(lambda: page.js("document.querySelectorAll('.jp-CodeCell .cm-content').length") == 5, 60)
+        wait(lambda: page.js("document.querySelectorAll('.jp-CodeCell .cm-content').length") == 6, 60)
         wait(lambda: page.js("document.querySelector('.ftlc-status') !== null"))
         page.js("[...document.querySelectorAll('.jp-Dialog button')].forEach(b => b.click())")
         wait(lambda: any(k["connections"] and k["execution_state"] == "idle" for k in json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/kernels?token=test"))))
         wait(lambda: page.js("document.querySelector('.jp-Notebook-ExecutionIndicator')?.dataset.status") == "idle")
-        for k in range(5): run(page, k)
+        for k in range(6): run(page, k)
         wait(lambda: page.js("document.querySelectorAll('.jp-CodeCell img').length") == 2)
         wait(lambda: page.output(3) == "[4]:\n[1, 7]" or page.output(3).endswith("[1, 7]"))
         yield page
@@ -136,7 +137,7 @@ def test_dragging_changes_nothing_until_let_go(lab):
     lab.mouse("mouseReleased", x, y, keys=1)
     wait(lambda: lab.status() == "")
     run(lab, 3)
-    assert lab.output(3).endswith("[1, 7, 17]")
+    wait(lambda: lab.output(3).endswith("[1, 7, 17]"))
 
 
 def test_escape_and_click(lab):
@@ -152,3 +153,14 @@ def test_escape_and_click(lab):
     for text in ("5.5", "6.5"):                              # in a comment, in a string
         lab.drag(4, text, 40), lab.mouse("mouseReleased", 5, 5)
         assert lab.source(4) == source
+
+
+def test_other_language(lab):
+    wait(lambda: lab.js("[...document.querySelectorAll('.jp-CodeCell')[5].querySelectorAll('.cm-line span')].some(s => s.textContent === 'select')"))       # colored as SQL
+    run(lab, 5)
+    wait(lambda: "value" in lab.output(5) and "7" in lab.output(5))
+    x, y = lab.drag(5, "2", 24, keys=1, pause=0.05)
+    wait(lambda: "> 8" in lab.source(5) and ("0 rows" in lab.output(5) or "1 row" in lab.output(5) and "17" in lab.output(5)))
+    if "SHOT2" in os.environ: lab.shot(os.environ["SHOT2"])
+    lab.mouse("mouseReleased", x, y, keys=1)
+    wait(lambda: lab.status() == "")

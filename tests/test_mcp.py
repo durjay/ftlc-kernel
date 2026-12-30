@@ -65,6 +65,20 @@ def test_plot_in_words():
     with_client(t)
 
 
+def test_other_languages():
+    pytest.importorskip("quickjs")
+
+    async def t(c):
+        await run(c, "struct P { std::string s; double x; }; std::vector<P> ps{{\"a\", 1.5}, {\"b\", 2}};")
+        text = await run(c, "%%sql best\nselect s, x * 2 as y from ps order by x desc")
+        assert "b  4.0" in text and "(2 rows)" in text and "defined: best_row, best" in text
+        assert "value:\n7" in await run(c, "%%js\nbest[0].y + best[1].y")
+        await run(c, "%%js\nvar n = 1")
+        assert "Timeout" in await run(c, "%%js\nn = 2; for (;;);", error=True, timeout_seconds=0.5)
+        assert "value:\n1" in await run(c, "%%js\nn")
+    with_client(t)
+
+
 def test_timeout_rolls_back():
     async def t(c):
         await run(c, "int n = 1;")
