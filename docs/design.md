@@ -22,7 +22,8 @@ Starting a new binary instead of loading it would add about 100 ms per cell on m
 | `prelude.hpp` | Included in each cell: variable slots, heap, display functions, type checks |
 | `runner.c`, `runner_macos.h`, `runner_linux.h` | The live process and the loaders |
 | `complete.py` | Member completion: finds the expression before the cursor and where to ask about it |
-| `kernel.py`, `__main__.py` | Jupyter kernel; JSON-lines interface for agents |
+| `kernel.py` | Jupyter kernel |
+| `mcp_server.py`, `__main__.py` | MCP server; JSON-lines interface for agents |
 
 ## Cells
 
@@ -89,12 +90,31 @@ In both cases, using a variable whose class was redefined with another layout is
 
 ## Agents
 
-`ftlc-kernel agent` answers each JSON line with one JSON line. The Jupyter reply carries the same object under `ftlc`.
+`ftlc-kernel mcp` is an MCP server on stdin and stdout, with one session per process.
+
+| Tool | Does |
+|---|---|
+| `run(code, timeout_seconds = 30)` | Runs a cell. Answers with the status, output, value, diagnostics and a suggested fix; PNG, JPEG, GIF and WebP come as images |
+| `variables()` | Name and value of every live variable |
+| `reset()` | Starts over |
+
+- A cell that takes too long, or whose request is cancelled, is stopped and rolled back. When the client goes away, so does its cell.
+- Of long output, the start and the end are returned, about 20,000 characters in all.
+- Calls take turns.
+
+`ftlc-kernel agent` is the same for programs: it answers each JSON line with one JSON line. The Jupyter reply carries the same object under `ftlc`.
 
 - `status` is `ok`, `compile_error`, `runtime_error`, `crash`, `interrupted`, `incomplete` or `internal`.
 - Other fields: `diagnostics`, `fixed_code`, `defined`, `not_kept`, `warnings`, `timing_ms`, `rolled_back`, and the output.
 - Suggested fixes are returned, never applied.
-- Cells run with the user's full rights. Put a sandbox around an agent's session.
+
+### Sandbox
+
+Cells run with the user's full rights, and rollback covers memory only, not files or the network. An MCP client that sandboxes its own shell
+commands does not necessarily sandbox its MCP servers.
+
+On macOS, [sandbox.sb](sandbox.sb) blocks the network, writes outside temporary folders, and reading the home folder. Its first lines show how to use it.
+It limits mistakes; it is not a wall against hostile code. For that, and on Linux, use a container or a virtual machine without credentials in it.
 
 ## Prior art
 

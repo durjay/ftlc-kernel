@@ -1,6 +1,6 @@
 # ftlc-kernel
 
-Interactive C++23 on the [FTLC](https://rysana.com/ftlc) compiler: a Jupyter kernel and a JSON interface for agents.
+Interactive C++23 on the [FTLC](https://rysana.com/ftlc) compiler: a Jupyter kernel and an MCP server for agents.
 Cells take about 25 ms (Apple M5 Pro), variables stay alive between them, and a crash or interrupt restores the state from before the cell.
 
 Runs on Apple silicon macOS and x86-64 Linux, with FTLC 0.5.5 and a C compiler (`cc`). Design and limits: [docs/design.md](docs/design.md).
@@ -19,8 +19,20 @@ classes with virtual functions last one cell. Choose the compiler with `ftlc-ker
 - `%vars` lists live variables, `%flags -O3` sets compiler options, `%reset` starts over.
 - `<ftl/debug.h>`, `<string>`, `<vector>`, `<memory>` and `<iostream>` need no include.
 
-Agents: `ftlc-kernel agent` reads `{"code": "..."}`, `{"op": "vars"}` or `{"op": "reset"}`, one per line, and answers in JSON.
-Cells run with your full rights: put a sandbox around it before giving it to an agent you do not watch.
+## Agents
+
+An MCP server gives an agent a live C++ session, with a time limit per cell and rollback after a crash:
+
+```sh
+uv pip install -e '.[mcp]'
+claude mcp add ftlc -- "$PWD/.venv/bin/ftlc-kernel" mcp     # or this command in any other MCP client
+```
+
+`ftlc-kernel agent` does the same for programs: `{"code": "..."}`, `{"op": "vars"}` or `{"op": "reset"}`, one per line, with answers in JSON.
+
+Cells run with your full rights: use a [sandbox](docs/design.md#sandbox) for an agent you do not watch.
+
+## Tests
 
 ```sh
 .venv/bin/python -m pytest tests     # about 8 s

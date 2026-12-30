@@ -1,0 +1,14 @@
+; macOS sandbox for `ftlc-kernel mcp` (see docs/design.md, Agents). Cells get no network, cannot write outside
+; temporary folders, and cannot read your home folder except for what the server itself needs. Run a cell once without the
+; sandbox first: that builds the runner in ~/.cache/ftlc-kernel, which cells must not be able to replace.
+;   sandbox-exec -D HOME="$HOME" -D VENV=/path/to/.venv -D SRC=/path/to/ftlc-kernel -D PYTHON=/path/to/python -f sandbox.sb /path/to/.venv/bin/ftlc-kernel mcp
+(version 1)
+(allow default)
+(deny network*)
+(deny file-write*)
+(allow file-write* (subpath "/private/tmp") (subpath "/private/var/folders") (literal "/dev/null") (literal "/dev/tty"))
+(deny file-read-data (subpath (param "HOME")))
+(allow file-read-data (subpath (param "VENV")) (subpath (param "SRC")) (subpath (param "PYTHON"))
+  (subpath (string-append (param "HOME") "/.ftlc")) (subpath (string-append (param "HOME") "/.cache/ftlc-kernel")))
+(deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open"))
+(deny appleevent-send)

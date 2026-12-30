@@ -9,15 +9,18 @@
 // becomes the session and the parent leaves.
 #define _GNU_SOURCE
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <sched.h>
 #include <setjmp.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -126,6 +129,11 @@ int main(int argc, char** argv) {
         pid_t child = snapshot ? fork() : 0;
         if (child > 0) {
             close(ok[1]);
+            // If the engine dies, nobody can stop an endless cell any more. So look once a second, and end it here.
+            struct pollfd end = {ok[0], POLLIN, 0};
+            while (poll(&end, 1, 1000) <= 0)
+                if (recv(ctl, &b, 1, MSG_PEEK | MSG_DONTWAIT) == 0) kill(child, SIGKILL), _exit(0);
+            b = 0;
             while (read(ok[0], &b, 1) < 0) {}
             if (b) _exit(0);
             close(ok[0]);

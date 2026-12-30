@@ -1,0 +1,166 @@
+"""The MCP server: one C++ session as tools for an agent, over stdin and stdout (`ftlc-kernel mcp`)."""
+from __future__ import annotations
+import base64, os, signal, subprocess, threading
+from contextlib import asynccontextmanager
+import anyio
+from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
+from . import __version__
+from .engine import Result, Session
+
+IMAGES = ("image/png", "image/jpeg", "image/gif", "image/webp")      # what models can look at; SVG goes as text
+LIMIT = 20_000                                                       # characters of one kind of output
+IMAGE_LIMIT = 4_000_000                                              # bytes of one image
+GUIDE = """A live C++23 session. Variables, functions, types and includes stay between calls, so build up in small steps and do not
+repeat earlier code. No main() is needed: statements run directly, and a last expression without ';' shows its value.
+Defining something again replaces it, also for functions that use it. If a call fails to compile, crashes or runs too long, the
+session is as it was before the call, so just try again."""
+
+
+class Capped:
+    """Text output that keeps its start and its end. A cell can print without limit; an agent cannot read that."""
+    def __init__(self): self.head, self.tail, self.size = "", "", 0
+
+    def add(self, text: str):
+        self.size += len(text)
+        room = LIMIT // 2 - len(self.head)
+        self.head, text = self.head + text[:room], text[room:]
+        if text: self.tail = (self.tail + text)[-(LIMIT // 2):]
+
+    def __str__(self):
+        left_out = self.size - len(self.head) - len(self.tail)
+        return self.head + (f"\n[... {left_out} characters left out ...]\n" if left_out else "") + self.tail
+
+
+def capped(text: str) -> str:
+    c = Capped()
+    c.add(text)
+    return str(c)
+
+
+def report(code: str, r: Result) -> str:
+    """What an agent needs to go on: how the cell ended, where the errors are, what changed."""
+    ms = r.timing_ms.get("total")
+    out = [f"status: {r.status}" + (f" ({ms:.0f} ms)" if ms else "")]
+    if r.error and r.status != "compile_error": out.append(f"{r.error['name']}: {r.error['message']}")
+    lines = code.split("\n")
+    for d in r.diagnostics[:20]:
+        mine = d.get("file") == r.cell
+        out.append(f"{'line ' if mine else str(d.get('file')) + ':'}{d['line']}:{d['col']}: {d['severity']}: {d['message']}" + (f" ({d['label']})" if d.get("label") else ""))
+        if mine and 0 < d["line"] <= len(lines): out.append("    " + lines[d["line"] - 1].strip()[:200])
+        out += [f"  note: {n['message']}" for n in d.get("notes", [])[:5]]
+        if d.get("help"): out.append(f"  help: {d['help']}")
+    if len(r.diagnostics) > 20: out.append(f"... and {len(r.diagnostics) - 20} more")
+    if r.fixed_code: out.append(f"suggested fix (not applied):\n{r.fixed_code}")
+    out += [f"warning: {w}" for w in r.warnings]
+    if r.defined: out.append("defined: " + ", ".join(r.defined))
+    if r.not_kept: out.append("not kept after this call: " + ", ".join(r.not_kept))
+    return "\n".join(out)
+
+
+class Server:
+    def __init__(self):
+        self.session: Session | None = None
+        self.lock = anyio.Lock()         # one cell at a time
+
+    def close(self):
+        if self.session: self.session.close()
+        self.session = None
+
+    async def use(self, work, seconds: float) -> bool:
+        """Call work(session) in a thread. Stops the cell after `seconds`, or if the client cancels. True if time ran out."""
+        done, late, failed = threading.Event(), False, None
+
+        def job():
+            nonlocal failed
+            try:
+                if self.session is None: self.session = Session()
+                work(self.session)
+            except (OSError, RuntimeError, subprocess.CalledProcessError) as e: failed = e
+            finally: done.set()
+
+        async def stop():
+            # Again and again: an interrupt that comes before the cell has begun is lost.
+            while not done.is_set():
+                if self.session: self.session.interrupt()
+                await anyio.sleep(0.05)
+
+        async def watch():
+            nonlocal late
+            try:
+                await anyio.sleep(seconds)
+                late = not done.is_set()
+                await stop()
+            finally:
+                with anyio.CancelScope(shield=True): await stop()
+
+        async with self.lock, anyio.create_task_group() as tg:
+            tg.start_soon(watch)
+            await anyio.to_thread.run_sync(job)
+            tg.cancel_scope.cancel()
+        if failed: raise ToolError(f"the C++ session does not work: {failed}. It needs FTLC (https://rysana.com/ftlc; the FTLC variable can name the program) and a C compiler, cc")
+        return late
+
+    async def run(self, code: str, timeout_seconds: float = 30) -> CallToolResult:
+        """Run C++23 code in the live session and get its output, the value of a last expression, and any errors.
+
+        Errors name the line in `code` and may come with a corrected version. If the code does not compile, crashes or exceeds
+        timeout_seconds, nothing it did to the session's variables remains (files and network are not undone). After an uncaught
+        exception, what ran before it is kept. jup::display(mime, data) returns an image/png or other data."""
+        text, shown, r = {"stdout": Capped(), "stderr": Capped()}, [], None
+
+        def display(mime, data):
+            if len(shown) < 20: shown.append((mime, data if len(data) <= IMAGE_LIMIT else None))
+
+        def work(s):
+            nonlocal r
+            r = s.execute(code, lambda name, t: text[name].add(t), display)
+        late = await self.use(work, max(0.1, min(timeout_seconds, 3600)))
+        if late and r.status == "interrupted": r.error = dict(name="Timeout", message=f"stopped after {timeout_seconds:g} s; {r.error['message']}")
+        parts, images = [report(code, r)], []
+        for mime, data in shown:
+            if data is None: parts.append(f"[{mime}: too large to return]")
+            elif mime in IMAGES: images.append(ImageContent(type="image", data=base64.b64encode(data).decode(), mime_type=mime))
+            elif mime.startswith(("text/", "image/svg")) or mime.endswith("json"):
+                parts.append(f"{'value' if mime == 'text/plain;result' else mime}:\n{capped(data.decode(errors='replace'))}")
+            else: parts.append(f"[{mime}: {len(data)} bytes]")
+        parts += [f"{name}:\n{t}" for name, t in text.items() if t.size]
+        return CallToolResult(content=[TextContent(type="text", text="\n".join(parts)), *images], is_error=r.status != "ok")
+
+    async def variables(self) -> str:
+        """The name and current value of every live variable of the session."""
+        out = {}
+        late = await self.use(lambda s: out.update(s.inspect_state()), 10)
+        if late: return "stopped after 10 s: printing the values takes too long; look at single variables with run"
+        return capped("\n".join(f"{k} = {capped(v) if len(v) < 500 else v[:500] + ' ...'}" for k, v in out.items())) or "no variables"
+
+    async def reset(self) -> str:
+        """Start over: forget every variable, definition and include of the session."""
+        await self.use(lambda s: s.reset(), 10)
+        return "the session is empty"
+
+
+def build() -> MCPServer:
+    server = Server()
+
+    @asynccontextmanager
+    async def lifespan(_):
+        try: yield
+        finally: server.close()
+    m = MCPServer("ftlc", title="C++23 (FTLC)", version=__version__, instructions=GUIDE, lifespan=lifespan, log_level="WARNING")
+    m.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=True), structured_output=False)(server.run)
+    m.tool(annotations=ToolAnnotations(read_only_hint=True), structured_output=False)(server.variables)
+    m.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=False), structured_output=False)(server.reset)
+    m.stop = server.close
+    return m
+
+
+def serve():
+    m = build()
+
+    def quit(*_):                        # the runner is a process of its own: without this, a running cell would go on
+        m.stop()
+        os._exit(0)
+    signal.signal(signal.SIGTERM, quit), signal.signal(signal.SIGINT, quit)
+    m.run("stdio")
