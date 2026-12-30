@@ -54,15 +54,6 @@ template <class T, class F> void fields(T& v, F&& f) {
     [&]<unsigned long... I>(std::index_sequence<I...>) { (f(__builtin_ftl_field_name<I>(v), __builtin_ftl_field<I>(v)), ...); }(std::make_index_sequence<n>());
 }
 
-inline void quote(std::string& out, std::string_view s) {
-  out += '"';
-  for (char c : s) {
-    if (c == '"' || c == '\\') out += '\\', out += c;
-    else if ((unsigned char)c < 32) { const char* hex = "0123456789abcdef"; out += "\\u00", out += hex[c >> 4 & 15], out += hex[c & 15]; }
-    else out += c;
-  }
-  out += '"';
-}
 template <class T> void json(std::string& out, T& v, int depth = 0) {
   using U = std::remove_cv_t<T>;
   if (depth > 100) throw std::runtime_error("a value is nested too deeply to share");
@@ -139,7 +130,7 @@ template <class T> void cells(std::string& out, T& v) {
   if constexpr (Struct<std::remove_cv_t<T>>) fields(v, [&](const char*, auto& x) { json(out, x), out += ','; });
   else json(out, v), out += ',';
 }
-template <class T> void table(std::string& out, T& v) {
+template <class T> void table(std::string& out, T& v, long most = -1) {
   using U = std::remove_cv_t<T>;
   out += "{\"columns\":[";
   if constexpr (Map<U>) out += "\"key\",", names<typename U::mapped_type>(out);
@@ -147,12 +138,36 @@ template <class T> void table(std::string& out, T& v) {
   else names<U>(out);
   out.back() = ']', out += ",\"rows\":[";
   auto row = [&](auto&& f) { out += '[', f(), out.back() = ']', out += ','; };
-  if constexpr (Map<U>) for (auto& [k, x] : v) row([&] { cells(out, k), cells(out, x); });
+  // most: how many rows, or -1 for all
+  if constexpr (Map<U>) for (auto& [k, x] : v) { if (most-- == 0) break; row([&] { cells(out, k), cells(out, x); }); }
   else if constexpr (std::is_same_v<U, std::vector<bool>>) for (bool x : v) row([&] { cells(out, x); });
-  else if constexpr (Range<U>) for (auto&& x : v) row([&] { cells(out, x); });
+  else if constexpr (Range<U>) for (auto&& x : v) { if (most-- == 0) break; row([&] { cells(out, x); }); }
   else row([&] { cells(out, v); });
   if (out.back() == ',') out.pop_back();
   out += "]}";
+}
+
+// The first rows, to look at.
+template <class T> void rows(T& v) {
+  long all = 0;
+  std::string out;
+  table(out, v, 100);
+  if constexpr (requires { std::size(v); }) all = long(std::size(v));
+  else for (auto&& x : v) (void)x, ++all;
+  jup::display("application/x-jup-rows;" + std::to_string(all), out);
+}
+
+// Like __jup::show_result, but rows of structs are shown as a table.
+template <class F> void show_result(F&& f) {
+  using T = std::remove_cvref_t<decltype(f())>;
+  if constexpr (Range<const T> && !Map<T>) {
+    if constexpr (Struct<typename element<T>::type>) {
+      auto&& v = f();
+      rows(v);
+    }
+    else __jup::show_result(f);
+  }
+  else __jup::show_result(f);
 }
 
 struct File {

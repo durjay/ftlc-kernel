@@ -4,15 +4,19 @@ Front ends (Jupyter, the agent interface) only call Session.execute().
 """
 from __future__ import annotations
 import codecs, hashlib, json, os, re, select, shutil, signal, socket, subprocess, sys, tempfile, threading, time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
-from . import languages, plot
+from . import languages, names as short, plot
 from .complete import NOT_MEMBERS, STD, place, receiver
 from .split import Incomplete, Item, idents, split
 
 HERE = Path(__file__).parent
 REPLACE_KINDS = ("decl", "func", "pre")
+RESULT = 100_000                               # characters of a value that are shown
+
+
+def c_text(s: str) -> str: return '"' + "".join(f"\\{ord(c):03o}" if ord(c) < 32 or c in '"\\' else c for c in s) + '"'
 
 
 @dataclass
@@ -41,6 +45,8 @@ class Result:
     cell: str = ""                      # the name diagnostics use for this cell
     timing_ms: dict = field(default_factory=dict)
     rolled_back: bool = False
+    held: str = ""                      # why an automatic run was only a trial
+    stale: list = field(default_factory=list)      # ids of cells that use what this one defined
 
     def as_dict(self): return {k: v for k, v in self.__dict__.items()}
 
@@ -79,6 +85,8 @@ class Session:
         self.wake_r, self.wake_w = os.pipe()
         os.set_blocking(self.wake_r, False), os.set_blocking(self.wake_w, False)
         self.count = 0
+        self.at: dict[str, float] = {}
+        self.auto = False
         self.reset()
 
     def _has_number_file(self) -> bool:
@@ -101,6 +109,12 @@ class Session:
         self.kept_code: list[Entry] = []   # statements and initializers that live values may still call into
         self.stale_classes: list[str] = []
         self.plots: dict[str, list[plot.Plot]] = {}    # the last plots of each notebook cell
+        self.inputs: dict[str, dict[str, float]] = {}  # where the sliders of each cell stand
+        self.uses: dict[str, set] = {}                 # the names each cell needs from others
+        self.ran: dict[str, int] = {}                  # when each cell last ran for good
+        self.runs = 0
+        self.maker: dict[str, str] = {}                # which cell made an SQL table
+        self.known = dict(short.HELPERS)               # names that need no std:: or include, see names.py
         self.numbers.unlink(missing_ok=True)
         ours, theirs = socket.socketpair()
         self.out_r, out_w = os.pipe()
@@ -194,15 +208,16 @@ class Session:
             out += [o for o in old if spot.get(id(o)) == k]
         return [o for o in old if id(o) not in spot], out
 
-    def _program(self, old: list[Entry], body: list[Entry], new: set, kept: list[Entry] = ()):
+    def _program(self, old: list[Entry], body: list[Entry], new: set, kept: list[Entry] = (), frozen=lambda e: False):
         """The C++ for one cell, and a map from its lines to cell lines (FTLC's fix-its give physical lines)."""
         lines, where = ['#include "prelude.hpp"'], {}
         every = [*old, *body, *kept]
-        if any("plot" in e.item.ids for e in every):
-            lines.append('#include "plot.hpp"')
-            # Plain `plot` works too, unless the session has something of that name.
-            if not any("plot" in e.item.var.get("names", [e.item.name]) for e in every): lines.append("using jup::plot;")
-        if any(e.item.ids & {"jup_share", "jup_load"} for e in body): lines.append('#include "share.hpp"')
+        used, own = {n for e in every for n in e.item.ids}, {n for e in every for n in e.item.var.get("names", [e.item.name])}
+        lines += (extra := short.lines(self.known, used, own))
+        if '#include "plot.hpp"' in extra:
+            at = "".join(f'{{{c_text(k)}, {v!r}}}, ' for k, v in self.at.items())
+            lines.append(f"namespace __jup {{ const Input inputs[] = {{{at}{{nullptr, 0}}}}; }}")
+        if any(e.item.ids & {"jup_share", "jup_load"} or e.item.kind == "expr" for e in body): lines.append('#include "share.hpp"')
 
         # FTLC names a lambda after the tokens of the declaration around it and the file name where that declaration
         # starts. So generated lines always say "session", and code compiled again later keeps its names. Their line
@@ -243,7 +258,7 @@ class Session:
 
         def name_it(e: Entry):
             v, i = e.item.var, e.id
-            const = "const" in v["type"].split() and "*" not in v["ptr"] or re.search(r"\*\s*const\s*$", v["ptr"])
+            const = "const" in v["type"].split() and "*" not in v["ptr"] or re.search(r"\*\s*const\s*$", v["ptr"]) or frozen(e)
             if e.item.kind == "bind":
                 raw(f"static auto& __jsb_{i} = __jup::get<__jty_{i}>({i}); static {'const ' if const else ''}auto& {v['list']} = __jsb_{i};")
             else:
@@ -270,7 +285,7 @@ class Session:
 
         def statement(e: Entry):
             if e.item.kind == "stmt": user(e, e.item.text, e.item.at, f"static int __jst_{e.id} = __jup::step([] {{", "; });")
-            else: user(e, e.item.text, e.item.at, f"static int __jst_{e.id} = __jup::step([] {{ __jup::show_result([&]() -> decltype(auto) {{ return (", "); }); });")
+            else: user(e, e.item.text, e.item.at, f"static int __jst_{e.id} = __jup::step([] {{ __jup::share::show_result([&]() -> decltype(auto) {{ return (", "); }); });")
 
         for e in old: held(e)
         for e in body:
@@ -306,9 +321,12 @@ class Session:
 
     def execute(self, code: str, on_output: Callable[[str, str], None] = lambda s, t: None,
                 on_display: Callable[[str, bytes], None] = lambda m, d: None, cell_id: str = "", keep: bool = True,
-                on_rich: Callable[[plot.Plot | languages.Table], None] | None = None, trial: bool = False) -> Result:
+                on_rich: Callable[[plot.Plot | languages.Table], None] | None = None, trial: bool = False,
+                inputs: dict | None = None, auto: bool = False) -> Result:
         """Run one cell. SIGINT stops it, when called on the main thread; interrupt() does from anywhere.
-        A plot or table goes to on_rich, or as SVG or HTML to on_display. A trial runs the cell and then puts the session back as it was."""
+        A plot or table goes to on_rich, or as SVG or HTML to on_display. A trial runs the cell and then puts the session back as it was.
+        `inputs` are positions of sliders, by label. `auto` marks a run nobody asked for: it may change a variable of another cell only if
+        that cell ran since this one did, so once. Otherwise it becomes a trial."""
         main = threading.current_thread() is threading.main_thread()
         self.interrupted = False
         try: os.read(self.wake_r, 4096)
@@ -317,11 +335,17 @@ class Session:
 
         def rich(x):
             if on_rich: return on_rich(x)
-            mime, data = next(iter(x.bundle().items()))
+            mime, data = next((m, d) for m, d in x.bundle().items() if isinstance(d, str))
             on_display(mime, data.encode())
 
         def show(mime, data):
             nonlocal drawn
+            if mime == "application/x-jup-stat": return rich(plot.Stat(data))
+            if mime == "application/x-jup-slider": return rich(plot.Slider(data))
+            if mime.startswith("application/x-jup-rows"):
+                t = json.loads(data.decode(errors="replace"))
+                return rich(languages.Table(t["columns"], t["rows"], int(mime.split(";")[1])))
+            if mime == "text/plain;result" and len(data) > RESULT: data = data[:RESULT] + f" ... ({len(data):,} characters in all)".encode()
             if not mime.startswith(plot.MIME): return on_display(mime, data)
             past = (self.plots.get(cell_id, []) if trial else self.plots.setdefault(cell_id, [])) if cell_id else []
             p = plot.Plot(mime, data, past[drawn] if drawn < len(past) else None)
@@ -329,9 +353,14 @@ class Session:
             drawn += 1
             rich(p)
         was = self.count, self.seq, self.slots, self.numbers.read_bytes() if trial and self.numbers.exists() else None
+        self.at = {**self.inputs.get(cell_id, {}), **{str(k): float(v) for k, v in (inputs or {}).items()}}
+        if cell_id and self.at and not trial: self.inputs[cell_id] = self.at
+        self.auto = auto
         try:
-            if m := languages.MAGIC.match(code): return self._other_language(m, code[m.end():], on_output, show, rich, cell_id, trial)
-            return self._execute(code, on_output, show, cell_id, keep, trial)
+            if m := languages.MAGIC.match(code): r = self._other_language(m, code[m.end():], on_output, show, rich, cell_id, trial)
+            else: r = self._execute(code, on_output, show, cell_id, keep, trial)
+            if cell_id and keep and not trial and not r.held and r.status in ("ok", "runtime_error"): self._note_uses(code, cell_id, r)
+            return r
         finally:
             if trial:
                 self.count, self.seq, self.slots, numbers = was
@@ -340,6 +369,7 @@ class Session:
 
     def _other_language(self, magic, code, on_output, on_display, on_rich, cell_id, trial) -> Result:
         """A cell that starts with %%sql, %%js or %%lua."""
+        if magic.group(1) == "c" and not magic.group(2).strip(): return self._c("\n" * magic.group(0).count("\n") + code, on_output, on_display, trial)
         t0 = time.perf_counter()
         self.count += 1
         res = Result(cell=f"In[{self.count}]")
@@ -348,7 +378,7 @@ class Session:
             res.status, res.error = status, dict(name=name, message=message)
             return res
         language, target = languages.NAMES.get(magic.group(1)), magic.group(2).strip()
-        if not language: return failed("UnknownLanguage", f"unknown language %%{magic.group(1)}; there are %%sql, %%js and %%lua, and cells without one are C++")
+        if not language: return failed("UnknownLanguage", f"unknown language %%{magic.group(1)}; there are %%c, %%sql, %%js and %%lua, and cells without one are C++")
         if target and (not re.fullmatch(r"[A-Za-z_]\w*", target) or target in languages.KEYWORDS):
             return failed("BadName", f"'{target}' cannot be the name of a C++ variable; after %%{magic.group(1)} comes the variable that takes the result, or nothing")
         live = {n for e in self.entries if e.item.kind in ("var", "bind") for n in e.item.var.get("names", [e.item.name])}
@@ -372,7 +402,7 @@ class Session:
             elif kind == "result": on_display("text/plain;result", a[0].encode(errors="replace"))
             elif kind == "table": on_rich(languages.Table(*a))
             else: on_display(*a)
-        request = dict(language=language, code=code, tables=tables, values=values, wanted=bool(target))
+        request = dict(language=language, code=code, tables=tables, values=values, wanted=bool(target), names=sorted(languages.words(code)), cell=cell_id)
         try: end = self.worker.run(request, self.wake_r, lambda: self.interrupted, message)
         except (EOFError, OSError):
             self.worker.close()
@@ -389,6 +419,8 @@ class Session:
                 failed(end[1], end[2])
             else:
                 res.timing_ms["run"] = round(end[1], 2)
+                res.made = end[3]
+                if self.auto and end[4] and self.maker.get(end[4].lower()) not in self._fresh(cell_id): res.held, trial = f"it changes the table '{end[4]}' of another cell", True
                 if target:
                     value = [dict(zip(languages.distinct(end[2][0]), r)) for r in end[2][1]] if language == "sql" else end[2]
                     if value is None: return failed("NoValue", f"the cell has no value to store in '{target}'; end it with an expression")
@@ -409,6 +441,95 @@ class Session:
                 keep = not trial
         except ValueError as e: failed("NoCppType", str(e))
         finally: self.worker.end(keep)
+        res.timing_ms["total"] = round((time.perf_counter() - t0) * 1e3, 2)
+        return res
+
+    def _note_uses(self, code: str, cell_id: str, r: Result):
+        """Remembers what the cell needs, and finds the cells that need what it made."""
+        made = set(r.defined) | set(r.not_kept) | set(getattr(r, "made", ()))
+        self.runs += 1
+        self.ran[cell_id] = self.runs
+        self.maker.update({n.lower(): cell_id for n in getattr(r, "made", ())})
+        self.uses[cell_id] = languages.words(code) - made
+        r.stale = [c for c, uses in self.uses.items() if c != cell_id and uses & made]
+
+    def _fresh(self, cell_id: str) -> set:
+        """The cells that ran since this one did."""
+        return {c for c, n in self.ran.items() if n > self.ran.get(cell_id, self.runs)}
+
+    def _changes_others(self, seen, body, new, where_cell: str, cell_id: str) -> str:
+        """A variable or function through which the cell changes variables of other cells, or "". FTLC tells: with those variables const,
+        such a cell does not compile. A change through a pointer is not seen."""
+        fresh = self._fresh(cell_id)
+        reach, todo = set(), [n for e in body for n in e.item.ids]
+        by_name = {n: e for e in seen for n in e.item.var.get("names", [e.item.name]) if n}
+        while todo:
+            n = todo.pop()
+            if n in reach: continue
+            reach.add(n)
+            if n in by_name: todo += by_name[n].item.ids
+        theirs = {n for n in reach if n in by_name and by_name[n].item.kind in ("var", "bind") and id(by_name[n]) not in new and by_name[n].owner not in fresh}
+        if not theirs: return ""
+        for text in [e.item.text for e in body] + [by_name[n].item.text for n in reach if n in by_name and by_name[n].item.kind == "func"]:
+            if w := short.written(text, theirs): return w
+        old, steps = self._place(seen, body)
+        src, _ = self._program(old, steps, new, (), lambda e: id(e) not in new and e.owner not in fresh)
+        path = self.dir / "const.cpp"
+        path.write_text(src)
+        p = subprocess.run([self.ftlc, *self.flags, "-fsyntax-only", "-w", "-ferror-limit=0", "-I", str(HERE), "--diagnostics-format=json", str(path)],
+                           capture_output=True, text=True, errors="replace", timeout=5)
+        if not p.returncode: return ""
+        for line in p.stderr.splitlines():
+            try: d = json.loads(line)
+            except ValueError: continue
+            if not isinstance(d, dict) or d.get("severity") != "error": continue
+            if d.get("file") == where_cell: return next((n for e in body for n in sorted(e.item.ids) if n in theirs), None) or min(theirs)
+            for e in seen:
+                if e.cell != d.get("file") or e.item.name not in reach or not e.item.text: continue
+                last = e.item.text.rsplit("\n", 1)
+                end = (e.line + e.item.text.count("\n"), len(last[-1]) + (e.col if len(last) == 1 else 1))
+                if (e.line, e.col) <= (d["line"], d["col"]) <= end: return next((n for n in sorted(e.item.ids) if n in theirs), e.item.name)
+        return ""
+
+    def _c(self, code: str, on_output, on_display, trial: bool) -> Result:
+        """A cell in C is a program of its own. Without a main, its statements become one."""
+        t0 = time.perf_counter()
+        self.count += 1
+        res = Result()
+        cell = res.cell = f"In[{self.count}]"
+        try: items = split(code, set())
+        except Incomplete as x:
+            res.status, res.error = "incomplete", dict(name="IncompleteCode", message=f"the cell ends inside a {x}" if str(x) != ";" else "expected ';' at the end of the cell")
+            return res
+        lines, where = [f"#include <{h}.h>" for h in ("stdio", "stdlib", "string", "math", "stdint", "stdbool")], {}
+
+        def add(it, before="", after=""):
+            line = code[:it.at].count("\n") + 1
+            lines.append(f'#line {line} "{cell}"')
+            col = it.at - code.rfind("\n", 0, it.at) - 1
+            for k, s in enumerate(it.text.split("\n")):
+                lines.append((before + " " * max(0, col - len(before)) if k == 0 else "") + s)
+                where[len(lines)] = (cell, line + k)
+            if after: lines.append(after)
+        if any(i.name == "main" for i in items): lines, where = [f'#line 1 "{cell}"', *code.split("\n")], {k + 2: (cell, k + 1) for k in range(code.count("\n") + 1)}
+        else:
+            lines.append('#define JUP_SHOW(x) printf(_Generic((x), char: "%c\\n", char*: "%s\\n", const char*: "%s\\n", float: "%g\\n", double: "%.15g\\n", '
+                         'unsigned: "%u\\n", long: "%ld\\n", unsigned long: "%lu\\n", long long: "%lld\\n", unsigned long long: "%llu\\n", default: "%d\\n"), (x))')
+            inside = ("var", "stmt", "expr", "bind")
+            for it in items:
+                if it.kind not in inside: add(it, after=";" if it.kind == "decl" else "")
+            lines.append("int main(void) {")
+            body = [i for i in items if i.kind in inside]
+            for k, it in enumerate(body):
+                if it.kind in ("var", "bind"):                # several names of one declaration start at the same place; take it whole
+                    if k and body[k - 1].at == it.at: continue
+                    it = replace(it, text=code[it.at:next((i.at for i in items if i.at > it.at), len(code))].rstrip())
+                add(it, "JUP_SHOW((" if it.kind == "expr" else "", "\n));" if it.kind == "expr" else "")
+            lines.append("return 0; }")
+        ok = self._compile("\n".join(lines) + "\n", where, cell, code, res, "cell.c")
+        res.timing_ms = dict(compile=round((time.perf_counter() - t0) * 1e3, 2))
+        if self.interrupted: res.status, res.error, res.diagnostics = "interrupted", dict(name="Interrupted", message="stopped while compiling; the cell did not run"), []
+        elif ok: self._run(res, on_output, on_display, trial)
         res.timing_ms["total"] = round((time.perf_counter() - t0) * 1e3, 2)
         return res
 
@@ -438,6 +559,17 @@ class Session:
             body.append(e)
         return body
 
+    def _keep_meaning(self, body: list[Entry]):
+        """The cell defines a name that older cells use for the one of std, as in `int max = 3;`. They go on meaning std's."""
+        def own(entries): return {n for e in entries for n in e.item.var.get("names", [e.item.name])}
+        for name in own(body) - own(self.entries):
+            _, space = self.known.get(name, ("", ""))
+            if not space: continue
+            for e in self.entries:
+                if name not in e.item.ids: continue
+                e.item.text = short.qualify(e.item.text, name, space)
+                if "type" in e.item.var: e.item.var["type"] = short.qualify(e.item.var["type"], name, space)
+
     def _others(self, body: list[Entry], owner: str) -> list[Entry]:
         """What stays of the session once this cell's definitions replace older ones."""
         keys, names = {}, {}
@@ -466,6 +598,7 @@ class Session:
         cell = res.cell = f"In[{self.count}]"
         try:
             body = self._read(code, cell, cell_id or cell)
+            self._keep_meaning(body)
         except Incomplete as x:
             res.status, res.error = "incomplete", dict(name="IncompleteCode", message=f"the cell ends inside a {x}" if str(x) != ";" else "expected ';' at the end of the cell")
             return res
@@ -483,6 +616,11 @@ class Session:
                 other = Result(cell=cell)
                 if src2 != src and self._compile(src2, where2, cell, code, other): ok, res = True, other
             if ok or self.interrupted: break
+            more = {n[0]: n[1:] for d in res.diagnostics if d["severity"] == "error" and (n := short.unknown(d["message"])) and n[0] not in self.known}
+            if more:
+                self.known.update(more)
+                res.status, res.error, res.diagnostics, res.fixed_code = "ok", None, [], None
+                continue
             # Kept code may no longer compile after a redefinition. It goes; a value that still needs it cannot be called.
             errors = [d for d in res.diagnostics if d["severity"] == "error"]
             bad = {d["line"] // 100 - 1 for d in errors if d["file"] == "session"} | {int(d["file"][5:]) for d in errors if (d["file"] or "").startswith("kept ")}
@@ -499,6 +637,8 @@ class Session:
                 m = re.search(r"undeclared identifier '(\w+)'", d["message"])
                 if m and m.group(1) in self.forgotten: d["help"] = self.forgotten[m.group(1)]
             return res
+        if self.auto and not trial and keep and (other := self._changes_others(seen, body, new, cell, owner)):
+            res.held, trial = f"it changes '{other}', which belongs to another cell", True
         live = self._run(res, on_output, on_display, trial)
         res.timing_ms["total"] = round((time.perf_counter() - t0) * 1e3, 2)
         if live is None or trial: return res      # crash, interrupt or trial: the session is as before the cell
@@ -508,9 +648,9 @@ class Session:
         if not keep: return res
         if self.stable: self._warn_stale_classes(numbers, self.numbers.read_text(), body, res)
         if self.stable and self._needs_code(numbers, self.numbers.read_text(), body):
-            ours = not any("plot" in e.item.var.get("names", [e.item.name]) for e in [*old, *body])       # jup::plot keeps nothing of what it is given
+            ours = not any(set(short.HELPERS) & set(e.item.var.get("names", [e.item.name])) for e in [*old, *body])       # these keep nothing of what they are given
             self.kept_code = kept + [e for e in body if (e.item.kind in ("var", "bind", "stmt") or e.item.kind == "expr" and not re.fullmatch(r"[\w.:\s]+", e.item.text))
-                                     and not (ours and re.match(r"(jup\s*::\s*)?plot\s*\(", e.item.text))]
+                                     and not (ours and re.match(r"(jup\s*::\s*)?(plot|bars|stat)\s*\(", e.item.text))]
         for e in body:
             if e.item.kind in ("var", "bind"):
                 state = live[e.id] if e.id < len(live) else "0"
@@ -575,11 +715,11 @@ class Session:
             if kind == "function" and name.split("(")[0].split("::")[-1] not in named: return True
         return False
 
-    def _compile(self, src, where, cell, code, res: Result) -> bool:
-        path, self.exe = self.dir / "cell.cpp", self.dir / "cell"
+    def _compile(self, src, where, cell, code, res: Result, name="cell.cpp") -> bool:
+        path, self.exe = self.dir / name, self.dir / "cell"
         path.write_text(src)
         pie = ["-pie"] if sys.platform == "linux" else []        # the Linux loader needs it; macOS programs always are
-        same = [f"-fnumber-file={self.numbers}", "-DJUP_STABLE_NUMBERS"] if self.stable else []
+        same = [f"-fnumber-file={self.numbers}", "-DJUP_STABLE_NUMBERS"] if self.stable and name == "cell.cpp" else []
         p = self.compiler = subprocess.Popen([self.ftlc, *self.flags, *pie, *same, "-I", str(HERE), "--diagnostics-format=json", str(path), "-o", str(self.exe)],
                                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
         if self.interrupted: p.kill()                             # it came before there was a process to stop

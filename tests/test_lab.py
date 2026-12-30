@@ -1,5 +1,5 @@
 """Dragging numbers in a real JupyterLab, in a headless Chrome. Skipped where one of them is missing."""
-import base64, itertools, json, os, re, shutil, socket, subprocess, sys, time, urllib.request
+import base64, contextlib, itertools, json, os, re, shutil, socket, subprocess, sys, time, urllib.request
 from pathlib import Path
 import pytest
 from ftlc_kernel.__main__ import install
@@ -69,14 +69,11 @@ class Page:
     def shot(self, path): Path(path).write_bytes(base64.b64decode(self.call("Page.captureScreenshot")["data"]))
 
 
-@pytest.fixture(scope="module")
-def lab(tmp_path_factory):
-    d = tmp_path_factory.mktemp("lab")
+@contextlib.contextmanager
+def jupyterlab(d, cells, metadata={}):
     install(["--prefix", str(d)])
-    cells = [PLOT, "std::vector<int> v{1};", "v.push_back(7); v", "v", "plot([](double x) { return x-3; });\n// 5.5\nstd::string s = \"6.5\";",
-             "%%sql\nselect value from v where value > 2"]
     (d / "work").mkdir()
-    (d / "work/a.ipynb").write_text(json.dumps(dict(nbformat=4, nbformat_minor=5, metadata=dict(kernelspec=dict(name="ftlc", display_name="C++23 (FTLC)", language="c++")),
+    (d / "work/a.ipynb").write_text(json.dumps(dict(nbformat=4, nbformat_minor=5, metadata=dict(kernelspec=dict(name="ftlc", display_name="C++23 (FTLC)", language="c++"), **metadata),
         cells=[dict(cell_type="code", id=f"c{k}", source=c, metadata={}, outputs=[], execution_count=None) for k, c in enumerate(cells)])))
     with socket.socket() as s: s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
     env = dict(os.environ, JUPYTER_PATH=str(d / "share/jupyter"), JUPYTER_CONFIG_DIR=str(d / "config"), JUPYTER_DATA_DIR=str(d / "data"), JUPYTERLAB_SETTINGS_DIR=str(d / "s"), JUPYTERLAB_WORKSPACES_DIR=str(d / "w"))
@@ -90,14 +87,11 @@ def lab(tmp_path_factory):
         page = Page(wait(lambda: next(p for p in json.load(urllib.request.urlopen(f"http://127.0.0.1:{at}/json")) if p["type"] == "page"))["webSocketDebuggerUrl"])
         wait(lambda: urllib.request.urlopen(f"http://127.0.0.1:{port}/api?token=test"))
         page.call("Page.navigate", url=f"http://127.0.0.1:{port}/lab/tree/a.ipynb?token=test")
-        wait(lambda: page.js("document.querySelectorAll('.jp-CodeCell .cm-content').length") == 6, 60)
+        wait(lambda: page.js("document.querySelectorAll('.jp-CodeCell .cm-content').length") == len(cells), 60)
         wait(lambda: page.js("document.querySelector('.ftlc-status') !== null"))
         page.js("[...document.querySelectorAll('.jp-Dialog button')].forEach(b => b.click())")
         wait(lambda: any(k["connections"] and k["execution_state"] == "idle" for k in json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/kernels?token=test"))))
         wait(lambda: page.js("document.querySelector('.jp-Notebook-ExecutionIndicator')?.dataset.status") == "idle")
-        for k in range(6): run(page, k)
-        wait(lambda: page.js("document.querySelectorAll('.jp-CodeCell img').length") == 2)
-        wait(lambda: page.output(3) == "[4]:\n[1, 7]" or page.output(3).endswith("[1, 7]"))
         yield page
     except TimeoutError:
         if "SHOT" in os.environ: page.shot(os.environ["SHOT"])
@@ -105,6 +99,17 @@ def lab(tmp_path_factory):
     finally:
         chrome.terminate(), server.terminate()
         chrome.wait(20), server.wait(20)
+
+
+@pytest.fixture(scope="module")
+def lab(tmp_path_factory):
+    cells = [PLOT, "std::vector<int> v{1};", "v.push_back(7); v", "v", "plot([](double x) { return x-3; });\n// 5.5\nstd::string s = \"6.5\";",
+             "%%sql\nselect value from v where value > 2"]
+    with jupyterlab(tmp_path_factory.mktemp("lab"), cells) as page:
+        for k in range(6): run(page, k)
+        wait(lambda: page.js("document.querySelectorAll('.jp-CodeCell img').length") == 2)
+        wait(lambda: page.output(3).endswith("[1, 7]"))
+        yield page
 
 
 def run(page, cell):
@@ -164,3 +169,78 @@ def test_other_language(lab):
     if "SHOT2" in os.environ: lab.shot(os.environ["SHOT2"])
     lab.mouse("mouseReleased", x, y, keys=1)
     wait(lambda: lab.status() == "")
+
+
+def key(page, name, code, **k):
+    for kind in ("keyDown", "keyUp"): page.call("Input.dispatchKeyEvent", type=kind, key=name, code=name, windowsVirtualKeyCode=code, **k)
+
+
+def write(page, cell, old, new):
+    """Selects some text of a cell and types over it."""
+    x, y = page.find(cell, old)
+    page.mouse("mousePressed", x, y), page.mouse("mouseReleased", x, y)
+    w = page.js(f"""(() => {{ const v = document.querySelectorAll('.jp-CodeCell')[{cell}].querySelector('.cm-content'); const s = getSelection();
+        for (const w = document.createTreeWalker(v, 4); w.nextNode();) {{ const at = w.currentNode.data.indexOf({json.dumps(old)}); if (at < 0) continue; s.setBaseAndExtent(w.currentNode, at, w.currentNode, at + {len(old)}); return true; }} }})()""")
+    assert w
+    time.sleep(0.05)
+    page.call("Input.insertText", text=new)
+
+
+def note(page, cell): return page.js(f"document.querySelectorAll('.jp-CodeCell')[{cell}].querySelector('.ftlc-note')?.textContent ?? ''")
+
+
+def test_live_notebook(tmp_path_factory):
+    cells = ["int base = 5;", "int twice = base * 2; twice", "twice + 1", "std::vector<int> v{1};", "v.push_back(base); v",
+             'auto monthly = slider("Each month", 0, 2000);\nstat("Total", monthly * 12);\nplot(vector{1, monthly, 3})', "monthly", "for (;;) base + 0;"]
+    with jupyterlab(tmp_path_factory.mktemp("live"), cells) as page:
+        live = "document.querySelector('.ftlc-live')"
+        wait(lambda: page.js(live + "?.offsetWidth > 0"))
+        for k in range(7): run(page, k)
+        wait(lambda: page.output(6).endswith("0") and page.output(4).endswith("[1, 5]"))
+
+        write(page, 0, "5", "6")                             # not live: nothing runs
+        time.sleep(0.5)
+        assert page.output(1).endswith("10")
+        page.js(live + ".click()")
+        assert page.js(live + ".getAttribute('aria-pressed')") == "true"
+        write(page, 0, "6", "7")                             # the cells after it follow, but no cell twice
+        wait(lambda: page.output(1).endswith("14") and page.output(2).endswith("15"))
+        wait(lambda: "not kept: it changes 'v'" in note(page, 4) and page.output(4).endswith("[1, 5, 7]"))
+        write(page, 3, "1", "9")                             # v is new, so the change is made again
+        wait(lambda: page.output(4).endswith("[9, 7]"))
+        assert "ran" in note(page, 4)
+
+        write(page, 1, "base", "bas")        # half written: the old result stays
+        wait(lambda: "bas" in note(page, 1))
+        assert page.output(1).endswith("14") and page.output(2).endswith("15")
+        write(page, 1, "bas", "base"), write(page, 1, "2", "3")
+        wait(lambda: page.output(1).endswith("21") and page.output(2).endswith("22"))
+        wait(lambda: page.js("document.querySelectorAll('.jp-Notebook .jp-mod-dirty').length") == 0)
+        assert page.js("(c => c.querySelector('.jp-InputPrompt').textContent.replace(/\\W/g, '') === c.querySelector('.jp-OutputPrompt').textContent.replace(/\\W/g, ''))(document.querySelectorAll('.jp-CodeCell')[1])")
+        run(page, 0)                                         # Shift+Enter: the others follow too
+        wait(lambda: page.output(2).endswith("22"))
+
+        box = "document.querySelector('.ftlc-slider input').getBoundingClientRect()"
+        x, y, w = page.js(f"(b => [b.x, b.y + b.height / 2, b.width])({box})")
+        page.mouse("mouseMoved", x + 8, y, held=False), page.mouse("mousePressed", x + 8, y)
+        for k in range(20):
+            page.mouse("mouseMoved", x + 8 + k * 8, y)
+            time.sleep(0.02)
+        wait(lambda: re.search(r"Total\n1\d{4}", page.output(5)))
+        assert page.output(6).endswith("0")                  # a trial until it is let go
+        page.mouse("mouseReleased", x + 160, y)
+        value = wait(lambda: (v := page.output(6).split("\n")[-1]).isdigit() and v != "0" and v)
+        assert f"Total\n{int(value) * 12}" in page.output(5) and 900 < int(value) < 1100
+        run(page, 5)
+        time.sleep(0.5)
+        assert f"Total\n{int(value) * 12}" in page.output(5)
+
+        x, y = page.js("(b => [b.x + b.width / 2, b.y + b.height / 2])(document.querySelector('.ftlc-plot img').getBoundingClientRect())")
+        page.mouse("mouseMoved", x, y, held=False)
+        assert page.js("document.querySelector('.ftlc-value').textContent") == f"x 1   y {int(value):,}"
+        if "SHOT3" in os.environ: page.shot(os.environ["SHOT3"])
+
+        write(page, 7, "0", "1")                           # never ends: stopped after a while, and the session goes on
+        wait(lambda: note(page, 7) == "stopped after 5 s", 15)
+        write(page, 0, "7", "8")
+        wait(lambda: page.output(2).endswith("25"))

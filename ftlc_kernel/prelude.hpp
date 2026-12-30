@@ -117,6 +117,17 @@ template <class T> void walk(Walk& w) {
   }
 }
 
+// Text as JSON.
+inline void quote(std::string& out, std::string_view s) {
+  out += '"';
+  for (char c : s) {
+    if (c == '"' || c == '\\') out += '\\', out += c;
+    else if ((unsigned char)c < 32) { const char* hex = "0123456789abcdef"; out += "\\u00", out += hex[c >> 4 & 15], out += hex[c & 15]; }
+    else out += c;
+  }
+  out += '"';
+}
+
 struct Stale { const char* name; };
 // Storage of variable `id`. A reference variable is stored as a pointer.
 template <class T> using Stored = std::conditional_t<std::is_reference_v<T>, std::remove_reference_t<T>*, std::remove_const_t<T>>;
@@ -141,7 +152,8 @@ template <class T> void check(int id, const char* name) {
 }
 
 template <class T> void show(const T& v) {
-  if constexpr (requires { std::string_view(v._repr_html_()); }) jup::html(v._repr_html_());
+  if constexpr (requires { v._jup_show_(); }) v._jup_show_();                    // a Figure of plot.hpp
+  else if constexpr (requires { std::string_view(v._repr_html_()); }) jup::html(v._repr_html_());
   else if constexpr (requires { std::string_view(v._repr_svg_()); }) jup::svg(v._repr_svg_());
   else jup::display("text/plain;result", ftl::debug_string(v));
 }

@@ -1,6 +1,6 @@
 """Draws what jup::plot sends (see plot.hpp): SVG for people, a line of text for agents."""
 from __future__ import annotations
-import math
+import html, json, math
 from array import array
 
 MIME = "application/x-jup-plot"
@@ -42,32 +42,50 @@ def span(values: list[float], pad: float) -> tuple[float, float]:
 
 class Plot:
     def __init__(self, mime: str, data: bytes, before: "Plot | None" = None):
-        _, self.kind, n = mime.split(";")
+        _, self.kind, n, *size = mime.split(";")
+        size = int(size[0]) if size else 0
         self.count, self.raw = int(n), data
-        flat = array("d", data)
+        self.options = json.loads(data[:size].decode(errors="replace")) if size else {}
+        flat = array("d", data[size:])
         self.points = list(zip(flat[::2], flat[1::2]))
         self.good = [(x, y) for x, y in self.points if math.isfinite(x) and math.isfinite(y) and abs(x) < 8e307 and abs(y) < 8e307]
         # The curve this one replaced. Running the same thing again keeps the one from before.
         if before and before.raw == data: before = before.before
-        self.before = before if before and before.kind == self.kind and before.good and self.good and before._x() == self._x() else None
+        self.before = before if before and before.kind == self.kind and before.good and self.good and (before._x() == self._x() or self.kind in ("data", "list")) else None
         if self.before: self.before.before = None
+
+    @property
+    def title(self): return self.options.get("title", "")
 
     def _x(self):
         xs = [x for x, _ in (self.points if self.kind == "curve" else self.good)]     # a curve keeps the range it was asked for
         return min(xs), max(xs)
 
     def svg(self) -> str:
-        y0, y1 = span([y for p in (self, self.before) if p for _, y in p.good], 0.05)
-        x0, x1 = span(list(self._x()), 0) if self.good else (0.0, 1.0)
+        esc, o, bars = html.escape, self.options, self.kind == "bars"
+        try: high = min(2000, max(120, int(o.get("height", HEIGHT))))
+        except ValueError: high = HEIGHT
+        top = TOP + (20 if self.title else 0)
+        bottom = BOTTOM + (18 if o.get("xlabel") else 0)
+        y0, y1 = span([y for p in (self, self.before) if p for _, y in p.good] + [0.0] * bars, 0.05)
+        if bars: y0, y1 = (0.0 if min((y for _, y in self.good), default=0) >= 0 else y0), (0.0 if max((y for _, y in self.good), default=1) <= 0 else y1)
+        x0, x1 = span([x for p in (self, self.before) if p for x in p._x()], 0) if self.good else (0.0, 1.0)
+        xs = sorted({x for x, _ in self.good})
+        slot = min((b - a for a, b in zip(xs, xs[1:])), default=1.0) or 1.0
+        if bars and xs: x0, x1 = xs[0] - slot / 2, xs[-1] + slot / 2
         yt = ticks(y0, y1, 5) if self.good else []
         yl = labels(yt)
-        left = 14 + 7 * max(map(len, yl), default=1)
-        sx, sy = (WIDTH - left - RIGHT) / (x1 / 2 - x0 / 2) / 2, (HEIGHT - TOP - BOTTOM) / (y1 / 2 - y0 / 2) / 2
+        left = 14 + 7 * max(map(len, yl), default=1) + (18 if o.get("ylabel") else 0)
+        sx, sy = (WIDTH - left - RIGHT) / (x1 / 2 - x0 / 2) / 2, (high - top - bottom) / (y1 / 2 - y0 / 2) / 2
         def px(x): return left + (x - x0) * sx
-        def py(y): return TOP + (y1 - y) * sy
+        def py(y): return top + (y1 - y) * sy
 
-        out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}" viewBox="0 0 {WIDTH} {HEIGHT}" role="img" font-family="{FONT}" font-size="12" fill="{INK}">',
-               f"<title>{self.text(0)}</title>"]
+        out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{high}" viewBox="0 0 {WIDTH} {high}" role="img" font-family="{FONT}" font-size="12" fill="{INK}">',
+               f"<title>{esc(self.text(0))}</title>"]
+        self.box = [left, top, WIDTH - left - RIGHT, high - top - bottom, x0, x1, y0, y1]
+        if self.title: out.append(f'<text x="{left}" y="16" font-size="14" font-weight="600">{esc(self.title)}</text>')
+        if o.get("xlabel"): out.append(f'<text x="{(left + WIDTH - RIGHT) / 2:.0f}" y="{high - 6}" text-anchor="middle">{esc(o["xlabel"])}</text>')
+        if o.get("ylabel"): out.append(f'<text transform="translate(12 {(top + high - bottom) / 2:.0f}) rotate(-90)" text-anchor="middle">{esc(o["ylabel"])}</text>')
         for v, s in zip(yt, yl):
             out.append(f'<path d="M{left} {py(v):.1f}H{WIDTH - RIGHT}" stroke="{LINE}" stroke-opacity="{0.25 if v else 0.6}"/>'
                        f'<text x="{left - 8}" y="{py(v) + 4:.1f}" text-anchor="end">{s}</text>')
@@ -75,8 +93,15 @@ class Plot:
             xt = ticks(x0, x1, most, self.kind == "list") if self.good else []
             xl = labels(xt)
             if len(xt) * (7 * max(map(len, xl), default=0) + 14) < WIDTH - left: break
+        named = o.get("names")
+        if named:                                            # a name under every bar, or under every second, third, ... one
+            every = max(1, math.ceil(len(named) * (7 * max(map(len, named)) + 10) / (WIDTH - left)))
+            xt, xl = list(range(0, len(named), every)), [esc(n if len(n) < 24 else n[:22] + "...") for n in named[::every]]
+        elif bars and len(xs) <= 24 and all(x == int(x) for x in xs) and xs:
+            every = max(1, math.ceil(len(xs) * (7 * max(len(f"{x:,.0f}") for x in xs) + 10) / (WIDTH - left)))
+            xt, xl = xs[::every], [f"{x:,.0f}" for x in xs[::every]]
         for v, s in zip(xt, xl):
-            out.append(f'<text x="{min(px(v), WIDTH - 2 - 3.5 * len(s)):.1f}" y="{HEIGHT - 8}" text-anchor="middle">{s}</text>')
+            out.append(f'<text x="{min(px(v), WIDTH - 2 - 3.5 * len(s)):.1f}" y="{high - bottom + 20}" text-anchor="middle">{s}</text>')
 
         def line(p, style):
             runs, run, good = [], [], set(p.good) if len(p.good) < len(p.points) else None
@@ -86,26 +111,71 @@ class Plot:
             if run: runs.append(run)
             d = "".join("M" + "L".join(f"{px(x):.1f} {py(y):.1f}" for x, y in r) for r in runs)
             if d: out.append(f'<path d="{d}" fill="none" stroke-linejoin="round" stroke-linecap="round" {style}/>')
-        if self.before: line(self.before, f'stroke="{LINE}" stroke-opacity="0.85" stroke-width="1.5"')
-        line(self, f'stroke="{BLUE}" stroke-width="2"')
-        if self.kind != "curve" and self.count <= 30:
+        if bars:
+            wide = min(max(1.0, slot * sx - 2), 48)          # 2 pixels of air between bars
+            for x, y in self.good:
+                a, b = sorted((py(y), py(0)))
+                r = min(4, wide / 2, b - a)
+                d = f"M{px(x) - wide / 2:.1f} {py(0):.1f}" + (f"V{a + r:.1f}q0 {-r:.1f} {r:.1f} {-r:.1f}h{wide - 2 * r:.1f}q{r:.1f} 0 {r:.1f} {r:.1f}" if y >= 0 else f"V{b - r:.1f}q0 {r:.1f} {r:.1f} {r:.1f}h{wide - 2 * r:.1f}q{r:.1f} 0 {r:.1f} {-r:.1f}") + f"V{py(0):.1f}z"
+                out.append(f'<path d="{d}" fill="{BLUE}"/>')
+            if self.before:                                  # where each bar ended before
+                out += [f'<path d="M{px(x) - wide / 2:.1f} {py(y):.1f}h{wide:.1f}" stroke="{LINE}" stroke-width="1.5"/>' for x, y in self.before.good]
+        else:
+            if self.before: line(self.before, f'stroke="{LINE}" stroke-opacity="0.85" stroke-width="1.5"')
+            line(self, f'stroke="{BLUE}" stroke-width="2"')
+        if self.kind in ("data", "list") and self.count <= 30:
             out += [f'<circle cx="{px(x):.1f}" cy="{py(y):.1f}" r="4" fill="{BLUE}"/>' for x, y in self.good]
         if self.before:
-            for x, name, style in ((WIDTH - 186, "this run", f'stroke="{BLUE}" stroke-width="2"'), (WIDTH - 104, "before", f'stroke="{LINE}" stroke-opacity="0.85" stroke-width="1.5"')):
-                out.append(f'<path d="M{x} 11h18" {style}/><text x="{x + 24}" y="15">{name}</text>')
-        if not self.good: out.append(f'<text x="{(WIDTH + left) / 2:.0f}" y="{HEIGHT / 2:.0f}" text-anchor="middle">no finite values to draw</text>')
+            for x, name, style in ((WIDTH - 186, o.get("name") or "this run", f'stroke="{BLUE}" stroke-width="2"'), (WIDTH - 104, "before", f'stroke="{LINE}" stroke-opacity="0.85" stroke-width="1.5"')):
+                out.append(f'<path d="M{x} 11h18" {style}/><text x="{x + 24}" y="15">{esc(name if len(name) < 10 else name[:8] + "...")}</text>')
+        elif o.get("name"): out.append(f'<path d="M{left} {top - 15}h18" stroke="{BLUE}" stroke-width="2"/><text x="{left + 24}" y="{top - 11}">{esc(o["name"])}</text>')
+        if not self.good: out.append(f'<text x="{(WIDTH + left) / 2:.0f}" y="{high / 2:.0f}" text-anchor="middle">no finite values to draw</text>')
         return "".join(out) + "</svg>"
 
-    def bundle(self) -> dict: return {"image/svg+xml": self.svg(), "text/plain": self.text()}
+    def bundle(self) -> dict:
+        svg = self.svg()
+        g = "{:.6g}".format
+        hover = dict(box=self.box, y=[g(y) for _, y in self.points] if self.good else [])
+        if self.kind == "data" or len(self.points) != self.count: hover["x"] = [g(x) for x, _ in self.points]
+        elif self.kind == "bars": hover["x"], hover["names"] = [g(x) for x, _ in self.points], self.options.get("names")
+        elif self.kind == "curve" and self.points: hover["from"], hover["to"] = self.points[0][0], self.points[-1][0]
+        # The JupyterLab extension takes the second, which needs the first; everything else shows the first.
+        return {"image/svg+xml": svg, "application/vnd.ftlc.plot+json": hover, "text/plain": self.text()}
 
     def text(self, samples: int = 11) -> str:
         """The plot in words, with a few of its points."""
         if not self.good: return f"plot of {self.count} points, none of which can be drawn"
         (x0, x1), low, high = self._x(), min(self.good, key=lambda p: p[1]), max(self.good, key=lambda p: p[1])
-        s = f"plot of {self.count} points: x from {x0:.4g} to {x1:.4g}, lowest y {low[1]:.4g} at x = {low[0]:.4g}, highest y {high[1]:.4g} at x = {high[0]:.4g}"
+        s = f"{'bars' if self.kind == 'bars' else 'plot'} of {self.count} points: x from {x0:.4g} to {x1:.4g}, lowest y {low[1]:.4g} at x = {low[0]:.4g}, highest y {high[1]:.4g} at x = {high[0]:.4g}"
         if len(self.good) < len(self.points): s += ", with gaps where y is not finite"
         if samples:
             n = min(samples, len(self.points))
             some = [self.points[k * (len(self.points) - 1) // max(1, n - 1)] for k in range(n)]
-            s += "\n(x, y): " + " ".join(f"({x:.4g}, {y:.4g})" for x, y in some)
+            named = self.options.get("names")
+            if named and len(named) == len(self.points): s += "\n" + ", ".join(f"{n}: {y:.4g}" for n, (_, y) in zip(named[:40], self.points))
+            else: s += "\n(x, y): " + " ".join(f"({x:.4g}, {y:.4g})" for x, y in some)
         return s
+
+
+class Stat:
+    """stat(): a number in large type."""
+    def __init__(self, data: bytes):
+        d = json.loads(data.decode(errors="replace"))
+        self.label, self.value = d["label"], d["value"]
+
+    def text(self) -> str: return f"{self.label}: {self.value}"
+
+    def bundle(self) -> dict:
+        return {"text/html": f'<div style="opacity: 0.7">{html.escape(self.label)}</div><div style="font-size: 28px; font-weight: 600; line-height: 1.3">{html.escape(self.value)}</div>',
+                "text/plain": self.text()}
+
+
+class Slider:
+    """slider(): the JupyterLab extension draws it and runs the cell again when it moves."""
+    def __init__(self, data: bytes):
+        self.data = json.loads(data.decode(errors="replace"))
+        self.label = self.data["label"]
+
+    def text(self) -> str: return f"{self.label} = {self.data['value']:g} (from {self.data['lo']:g} to {self.data['hi']:g})"
+
+    def bundle(self) -> dict: return {"application/vnd.ftlc.slider+json": self.data, "text/plain": self.text()}

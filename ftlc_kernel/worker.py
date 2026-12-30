@@ -28,12 +28,14 @@ def real_keys(v):
 
 class Sql:
     def __init__(self, send):
-        self.send, self.ours = send, set()
+        self.send, self.ours, self.made = send, set(), {}      # made: tables and views by the id of the cell that made them
+        self.new, self.changed = set(), ""
         self.db = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
 
     def _allow(self, action, a, b, where, trigger):
         changes = (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE, sqlite3.SQLITE_ALTER_TABLE, sqlite3.SQLITE_DROP_TABLE)
         name = b if action == sqlite3.SQLITE_ALTER_TABLE else a
+        if action in changes and where != "temp" and not (name or "sqlite_").startswith("sqlite_") and name.lower() not in self.new and name.lower() in self.before: self.changed = name
         if action in changes and where == "temp" and (name or "").lower() in self.ours:
             self.refused = name
             return sqlite3.SQLITE_DENY
@@ -57,8 +59,20 @@ class Sql:
         self.db.execute("commit")
         self.ours.add(name.lower())
 
-    def run(self, code, tables, values, wanted):
+    def _names(self): return {n.lower(): (n, kind) for n, kind in self.db.execute("select name, type from sqlite_master where type in ('table', 'view') and name not like 'sqlite_%'")}
+
+    def rows(self, name):
+        """A table of its own, for the other languages."""
+        if name.lower() not in self._names(): return None
+        c = self.db.execute(f'select * from "{name}"')
+        keys = [d[0] for d in c.description]
+        return [dict(zip(keys, r)) for r in c]
+
+    def run(self, code, tables, values, wanted, q):
         self.db.set_authorizer(None)
+        for n in self.made.pop(q["cell"], ()) if q["cell"] else ():        # the cell runs again: what it made goes
+            if n in (have := self._names()): self.db.execute(f'drop {have[n][1]} "{have[n][0]}"')
+        self.before, self.new, self.changed = set(self._names()), set(), ""
         for name, text in tables.items(): self._table(name, text)
         self.db.set_authorizer(self._allow)
         params = {k: json.loads(v) for k, v in values.items()}
@@ -84,6 +98,10 @@ class Sql:
                 why = f"'{self.refused}' is a C++ variable, which SQL can only read; '%%sql {self.refused}' stores the result of a query in it" if self.refused else str(e)
                 raise Failed("SQLError", f"{why} (statement in line {line})")
             line, out = line + out.count("\n"), ""
+        self.db.set_authorizer(None)
+        self.new = set(self._names()) - self.before
+        if q["cell"]: self.made[q["cell"]] = self.new
+        self.names = {n for k, (n, _) in self._names().items() if k in self.new}
         if wanted and last is None: raise Failed("SQLError", "no statement in the cell returns rows to store")
         return last
 
@@ -103,6 +121,13 @@ class Pictures:
         flat = array("d", [v for p in zip(xs, ys) for v in p])
         self.send("display", f"application/x-jup-plot;{kind};{len(ys)}", flat.tobytes())
 
+    def bars(self, xs, ys):
+        if xs is None or not any(isinstance(x, str) for x in xs): return self.plot("bars", xs, ys)
+        if len(xs) != len(ys): raise ValueError("bars: there must be as many names as values")
+        options = json.dumps(dict(names=[str(x) for x in xs])).encode()
+        flat = array("d", [v for i, y in enumerate(ys) for v in (i, float("nan") if y is None else float(y))])
+        self.send("display", f"application/x-jup-plot;bars;{len(ys)};{len(options)}", options + flat.tobytes())
+
 
 class Js(Pictures):
     def __init__(self, send):
@@ -113,6 +138,7 @@ class Js(Pictures):
         self.js.set_max_stack_size(4 << 20)
         self.js.add_callable("__out", lambda name, text: send("out", name, text))
         self.js.add_callable("__plot", lambda kind, xs, ys: self.plot(kind, json.loads(xs), json.loads(ys)))
+        self.js.add_callable("__bars", lambda xs, ys: self.bars(json.loads(xs), json.loads(ys)))
         self.js.add_callable("__display", lambda mime, text: send("display", mime, text.encode()))
         api = self.js.eval((HERE / "prelude.js").read_text())
         self.js.set("__api", api)
@@ -126,8 +152,9 @@ class Js(Pictures):
         if not re.fullmatch(r"[\w$]+", name): name, message = "Error", first
         return Failed(name, message + (f" (line {at.group(1)})" if at else ""))
 
-    def run(self, code, tables, values, wanted):
+    def run(self, code, tables, values, wanted, q):
         code, own = as_vars(code)
+        self.names = own
         try:
             for name, text in values.items():
                 if name not in own: self.api["share"](name, json.dumps(json.loads(text, object_hook=real_keys)) if "\\u0001map" in text else text)
@@ -203,7 +230,8 @@ class Lua(Pictures):
         self.kind = lua54.lua_type
         api = self.lua.execute((HERE / "prelude.lua").read_text(), lambda name, text: send("out", name, text),
                                lambda kind, xs, ys: self.plot(kind, xs and self.python(xs), self.python(ys)),
-                               lambda mime, text: send("display", mime, text if isinstance(text, bytes) else text.encode()))
+                               lambda mime, text: send("display", mime, text if isinstance(text, bytes) else text.encode()),
+                               lambda xs, ys: self.bars(xs and self.python(xs), self.python(ys)))
         self.lua.globals()["python"] = None
         self.share, self.forget, self.show, self.go = api["share"], api["forget"], api["show"], api["run"]
 
@@ -214,7 +242,8 @@ class Lua(Pictures):
         n = len(d)
         return [d[i] for i in range(1, n + 1)] if all(type(k) is int and 1 <= k <= n for k in d) else {str(k): x for k, x in d.items()}
 
-    def run(self, code, tables, values, wanted):
+    def run(self, code, tables, values, wanted, q):
+        self.names = set(re.findall(r"^\s*(?:function\s+)?([A-Za-z_]\w*)\s*(?:=(?!=)|\()", code, re.M))
         try:
             for name, text in values.items():
                 v = json.loads(text, object_hook=real_keys)
@@ -236,9 +265,12 @@ def cell(conn: Connection, engines: dict, q: dict):
         if q["language"] not in engines: engines[q["language"]] = dict(sql=Sql, js=Js, lua=Lua)[q["language"]](send)
         e = engines[q["language"]]
         e.send = send
-        try: value = e.run(q["code"], q["tables"], q["values"], q["wanted"])
+        if q["language"] != "sql" and (sql := engines.get("sql")):         # its tables, by name; C++ variables go first
+            for n in q["names"]:
+                if n not in q["values"] and (rows := sql.rows(n)) is not None: q["values"][n] = json.dumps(rows, default=lambda b: b.decode(errors="replace"))
+        try: value = e.run(q["code"], q["tables"], q["values"], q["wanted"], q)
         finally: e.finish()
-        send("done", (time.perf_counter() - t0) * 1e3, value)
+        send("done", (time.perf_counter() - t0) * 1e3, value, sorted(e.names), getattr(e, "changed", ""))
     except Failed as x: send("error", x.name, x.message)
     except RecursionError: send("error", "RecursionError", "the value is nested too deeply")
     except (ValueError, TypeError, OverflowError) as x: send("error", type(x).__name__, str(x))

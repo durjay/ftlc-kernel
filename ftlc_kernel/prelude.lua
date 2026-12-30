@@ -1,5 +1,5 @@
 -- Runs once in each Lua session (see worker.py). Gets functions of Python, gives back the functions that run a cell.
-local out, send_plot, send_display = ...
+local out, send_plot, send_display, send_bars = ...
 local cpp = {}                     -- the C++ variables that this cell names
 
 local function text(...)
@@ -20,6 +20,7 @@ end
 io.stdout, io.stderr = stream("stdout"), stream("stderr")
 
 function display(mime, data) send_display(mime, data) end
+function bars(a, b) if b == nil then send_bars(nil, a) else send_bars(a, b) end end
 function plot(a, b, c)
   if type(a) == "table" and b == nil then return send_plot("list", nil, a) end
   if type(a) == "table" then return send_plot("data", a, b) end
@@ -34,7 +35,7 @@ end
 setmetatable(_G, {
   __index = cpp,
   __newindex = function(t, k, v)
-    if cpp[k] ~= nil then error(k .. " is a C++ variable, which Lua can only read; '%%lua " .. k .. "' stores the value of the cell in it", 2) end
+    if cpp[k] ~= nil then error(k .. " is a C++ variable or SQL table, which Lua can only read; '%%lua " .. k .. "' stores the value of the cell in a C++ variable", 2) end
     rawset(t, k, v)
   end,
 })

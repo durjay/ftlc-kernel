@@ -42,7 +42,7 @@
     return v;
   };
   const text = a => a.map(x => (typeof x === "string" ? x : show(x))).join(" ") + "\n";
-  const { __out, __plot, __display } = globalThis;
+  const { __out, __plot, __bars, __display } = globalThis;
   const hidden = (o, k, value) => Object.defineProperty(o, k, { value, writable: true, configurable: true, enumerable: false });
   hidden(globalThis, "console", {});
   for (const k of ["log", "info", "debug"]) console[k] = (...a) => __out("stdout", text(a));
@@ -56,6 +56,7 @@
     } else if (b === undefined) __plot("list", "null", data(Array.from(a, Number)));
     else __plot("data", data(Array.from(a, Number)), data(Array.from(b, Number)));
   });
+  hidden(globalThis, "bars", (a, b) => (b === undefined ? __bars("null", data(Array.from(a, Number))) : __bars(data(Array.from(a)), data(Array.from(b, Number)))));
   const shared = new Set(), state = {};
   const api = {
     show, data,
@@ -65,7 +66,7 @@
       try { v = JSON.parse(json); } catch { v = (0, eval)(`(${json})`); }       // NaN, Infinity
       freeze(v);
       Object.defineProperty(globalThis, k, { configurable: true, enumerable: false, get: () => v,
-        set() { throw new TypeError(`${k} is a C++ variable, which JavaScript can only read; '%%js ${k}' stores the value of the cell in it`); } });
+        set() { throw new TypeError(`${k} is a C++ variable or SQL table, which JavaScript can only read; '%%js ${k}' stores the value of the cell in a C++ variable`); } });
       shared.add(k);
     },
     forget() { for (const k of shared) delete globalThis[k]; shared.clear(); },
@@ -79,6 +80,6 @@
     failed: () => (state.v instanceof Error ? String(state.v) : "Error: " + show(state.v)),
     value: () => data(state.v),
   };
-  for (const k of ["__out", "__plot", "__display"]) delete globalThis[k];
+  for (const k of ["__out", "__plot", "__bars", "__display"]) delete globalThis[k];
   return api;
 })()

@@ -1,10 +1,10 @@
 """The Jupyter kernel: maps Session results to the Jupyter message protocol."""
 from __future__ import annotations
-import base64, json
+import base64, json, threading
 from ipykernel.kernelbase import Kernel
 from . import __version__
 from .engine import Session
-from .plot import Plot
+from .plot import Plot, Slider, Stat
 
 RED, BOLD, DIM, OFF = "\x1b[31m", "\x1b[1m", "\x1b[2m", "\x1b[0m"
 
@@ -57,18 +57,24 @@ class FtlcKernel(Kernel):
             self.send_response(self.iopub_socket, "display_data", dict(data={mime: value}, metadata={}))
 
         def rich(x):
-            if not silent: self.send_response(self.iopub_socket, "display_data", dict(data=x.bundle(), metadata=dict(ftlc_plot=True) if isinstance(x, Plot) else {}))
+            if not silent: self.send_response(self.iopub_socket, "display_data", dict(data=x.bundle(), metadata=dict(ftlc_plot=True) if isinstance(x, (Plot, Slider, Stat)) else {}))
 
         s.count = self.execution_count - 1               # diagnostics name the cell as the notebook shows it
         # While a number is dragged (labextension/static/lab.js), a cell should compile fast, unless its own work takes longer than that saves.
-        trial, flags = bool((cell_meta or {}).get("ftlc_trial")), s.flags
+        meta = cell_meta or {}
+        trial, auto, flags = bool(meta.get("ftlc_trial")), meta.get("ftlc_auto"), s.flags
+        stop = threading.Timer(float(meta.get("ftlc_limit") or 0), s.interrupt)
+        if meta.get("ftlc_limit"): stop.start()
         if trial and cell_id not in self.slow: s.flags = [f for f in flags if not f.startswith("-O")] + ["-O0"]
-        try: r = s.execute(code, (lambda n, t: None) if silent else self._text, display, cell_id or "", on_rich=rich, trial=trial)
-        finally: s.flags = flags
+        try: r = s.execute(code, (lambda n, t: None) if silent else self._text, display, cell_id or "", on_rich=rich, trial=trial,
+                          inputs=meta.get("ftlc_inputs"), auto=bool(auto))
+        finally:
+            s.flags = flags
+            stop.cancel()
         if trial and r.timing_ms.get("run", 0) > 10: self.slow.add(cell_id)
         cell = f"In[{self.execution_count}]"
         shown = [render(code, cell, d) for d in r.diagnostics]
-        info = r.as_dict()
+        info = dict(r.as_dict(), cell_id=cell_id)
         if r.status == "ok":
             shown += [f"warning: {w}" for w in r.warnings]
             if shown and not silent: self._text("stderr", "\n".join(shown) + "\n")
@@ -94,7 +100,7 @@ class FtlcKernel(Kernel):
         elif words[0] == "%vars":
             self._text("stdout", "".join(f"{k} = {v}\n" for k, v in s.inspect_state().items()))
         else:
-            msg = f"unknown magic {words[0]}; there are %vars, %flags [options], %reset, and %%sql, %%js, %%lua at the start of a cell"
+            msg = f"unknown magic {words[0]}; there are %vars, %flags [options], %reset, and %%c, %%sql, %%js, %%lua at the start of a cell"
             err = dict(ename="UnknownMagic", evalue=msg, traceback=[msg])
             self.send_response(self.iopub_socket, "error", err)
             return dict(err, status="error", execution_count=self.execution_count)

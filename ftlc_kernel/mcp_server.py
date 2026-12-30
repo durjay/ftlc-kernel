@@ -16,9 +16,11 @@ GUIDE = """A live C++23 session. Variables, functions, types and includes stay b
 repeat earlier code. No main() is needed: statements run directly, and a last expression without ';' shows its value.
 Defining something again replaces it, also for functions that use it. If a call fails to compile, crashes or runs too long, the
 session is as it was before the call, so just try again.
+Names of the standard library work without std:: and without includes.
 Code that starts with a line %%sql, %%js or %%lua is in that language, with a session of its own that lasts too. It can read the C++
 variables it names: SQL sees a vector of structs as a table and :name as a value. '%%sql best' (or js, lua) stores the result in a new
-C++ variable 'best', a vector of structs 'best_row' for rows. Tables, plots and console output work in all of them."""
+C++ variable 'best', a vector of structs 'best_row' for rows. JavaScript and Lua also see SQL tables by name. %%c runs a C program or just
+statements, sharing nothing. Tables, plots and console output work in all of them."""
 
 
 class Capped:
@@ -113,7 +115,7 @@ class Server:
         Errors name the line in `code` and may come with a corrected version. If the code does not compile, crashes or exceeds
         timeout_seconds, nothing it did to the session's variables remains (files and network are not undone). After an uncaught
         exception, what ran before it is kept. jup::display(mime, data) returns an image/png or other data; plot(f, from, to),
-        plot(ys) or plot(xs, ys) returns the range, the extremes and some points in words."""
+        plot(ys), plot(xs, ys), bars(ys) or bars(names, ys) returns the range, the extremes and some points in words."""
         text, shown, r = {"stdout": Capped(), "stderr": Capped()}, [], None
 
         def display(mime, data):
@@ -129,7 +131,7 @@ class Server:
             if data is None: parts.append(f"[{mime}: too large to return]")
             elif mime in IMAGES: images.append(ImageContent(type="image", data=base64.b64encode(data).decode(), mime_type=mime))
             elif mime.startswith(("text/", "image/svg")) or mime.endswith("json"):
-                parts.append(f"{dict([("text/plain;result", "value"), ("text/plain;plot", "plot"), ("text/plain;table", "table")]).get(mime, mime)}:\n{capped(data.decode(errors='replace'))}")
+                parts.append(f"{dict([("text/plain;result", "value"), ("text/plain;plot", "plot"), ("text/plain;table", "table"), ("text/plain;stat", "stat"), ("text/plain;slider", "slider")]).get(mime, mime)}:\n{capped(data.decode(errors='replace'))}")
             else: parts.append(f"[{mime}: {len(data)} bytes]")
         parts += [f"{name}:\n{t}" for name, t in text.items() if t.size]
         return CallToolResult(content=[TextContent(type="text", text="\n".join(parts)), *images], is_error=r.status != "ok")

@@ -1,4 +1,6 @@
 // Drag a number in a C++ cell: every change is compiled and run, and the output follows.
+// Move a slider(), and the same happens. Point at a plot, and it tells the values.
+// With "Live" on in the toolbar of the notebook, cells also run while they are written, and so do the cells that use what they define.
 //
 // While dragging, the kernel runs the cell as a trial (metadata ftlc_trial) and rolls the session back, so nothing piles up.
 // Letting go runs the cell for real. Escape puts everything back.
@@ -44,8 +46,12 @@
     return null;
   }
 
-  async function activate(app, tracker) {
-    const [{ CodeCell }, { EditorView }, { syntaxTree }] = await Promise.all(["@jupyterlab/cells", "@codemirror/view", "@codemirror/language"].map(load));
+  const SLIDER = "application/vnd.ftlc.slider+json", PLOT = "application/vnd.ftlc.plot+json";
+  const PAUSE = 150;                     // ms without a key before a live cell runs
+  const LIMIT = 5;                       // seconds after which a run nobody asked for is stopped
+
+  async function activate(app, tracker, rendermime) {
+    const [{ CodeCell }, { EditorView }, { syntaxTree }, { Widget }] = await Promise.all(["@jupyterlab/cells", "@codemirror/view", "@codemirror/language", "@lumino/widgets"].map(load));
     const ours = new WeakMap();          // kernel connection -> is it ftlc-kernel?
     const mark = document.createElement("div"), label = document.createElement("div");
     mark.className = "ftlc-number", label.className = "ftlc-status";
@@ -56,13 +62,27 @@
       .ftlc-number.ftlc-drag { opacity: .45; }
       .ftlc-status { padding: 0 6px; font: var(--jp-ui-font-size1, 13px) var(--jp-ui-font-family, sans-serif); font-variant-numeric: tabular-nums;
                      color: var(--jp-ui-font-color1); background: var(--jp-layout-color1); border-radius: 4px; }
+      .ftlc-note { position: absolute; right: 4px; bottom: 2px; padding: 0 6px; pointer-events: none; z-index: 5; max-width: 70%; overflow: hidden; text-overflow: ellipsis;
+                   white-space: nowrap; font: var(--jp-ui-font-size0, 11px) var(--jp-ui-font-family, sans-serif); font-variant-numeric: tabular-nums;
+                   color: var(--jp-ui-font-color2); background: var(--jp-layout-color1); border-radius: 4px; }
+      .ftlc-slider { display: flex; align-items: center; gap: 10px; padding: 4px 0; font: var(--jp-ui-font-size1, 13px) var(--jp-ui-font-family, sans-serif); }
+      .ftlc-slider input { width: 320px; accent-color: #328cf0; }
+      .ftlc-slider output { font-variant-numeric: tabular-nums; min-width: 5em; }
+      .ftlc-plot { position: relative; width: max-content; max-width: 100%; }
+      .ftlc-plot img { display: block; max-width: 100%; height: auto; }
+      .ftlc-plot .ftlc-line { position: absolute; width: 1px; background: var(--jp-ui-font-color3, #888); pointer-events: none; display: none; }
+      .ftlc-plot .ftlc-dot { position: absolute; width: 8px; height: 8px; margin: -5px 0 0 -5px; border-radius: 50%; background: #328cf0; border: 1px solid var(--jp-layout-color0, #fff); pointer-events: none; display: none; }
+      .ftlc-plot .ftlc-value { position: absolute; padding: 1px 6px; white-space: pre; pointer-events: none; display: none; border-radius: 4px; font: 12px var(--jp-ui-font-family, sans-serif);
+                               font-variant-numeric: tabular-nums; color: var(--jp-ui-font-color1); background: var(--jp-layout-color2); }
+      .ftlc-live { cursor: pointer; padding: 0 8px; border: 0; border-radius: 4px; background: none; color: var(--jp-ui-font-color2); font: var(--jp-ui-font-size1, 13px) var(--jp-ui-font-family, sans-serif); }
+      .ftlc-live[aria-pressed=true] { color: #fff; background: #2e7d32; }
       .ftlc-over .cm-content, .ftlc-over .cm-content * { cursor: ew-resize !important; }`;
     document.head.append(style);
     document.body.append(mark, label);
     let drag = null;
 
     // Cells in another language get its colors.
-    const CPP = "text/x-c++src", MIME = { sql: "text/x-sql", js: "text/javascript", javascript: "text/javascript", lua: "text/x-lua" };
+    const CPP = "text/x-c++src", MIME = { sql: "text/x-sql", js: "text/javascript", javascript: "text/javascript", lua: "text/x-lua", c: "text/x-csrc" };
     const color = panel => {
       if (!isOurs(panel.sessionContext.session?.kernel, () => color(panel)) || panel.isDisposed) return;
       for (const { model } of panel.content.widgets) {
@@ -71,7 +91,212 @@
         if (model.mimeType !== mime && (mime !== CPP || Object.values(MIME).includes(model.mimeType))) model.mimeType = mime;
       }
     };
+    // Runs the text of a cell and collects its outputs instead of showing them.
+    function request(panel, cell, meta) {
+      const outputs = [];
+      const future = panel.sessionContext.session.kernel.requestExecute(
+        { code: cell.model.sharedModel.getSource(), store_history: false, stop_on_error: false, allow_stdin: false }, true, { cellId: cell.model.id, ...meta });
+      future.onIOPub = ({ header, content }) => {
+        if (["stream", "display_data", "execute_result", "error"].includes(header.msg_type)) {
+          const { ftlc, ...rest } = content;
+          outputs.push({ ...rest, output_type: header.msg_type });
+        } else if (header.msg_type === "clear_output") outputs.length = 0;
+      };
+      return { id: future.msg.header.msg_id, done: future.done.then(({ content }) => ({ content, outputs, ok: content.status === "ok" })) };
+    }
+
+    function note(cell, text) {
+      const at = cell.node.querySelector(".jp-InputArea-editor");
+      let n = cell.node.querySelector(".ftlc-note");
+      if (!text) return n?.remove();
+      if (!n && at) n = document.createElement("div"), n.className = "ftlc-note", at.style.position = "relative", at.append(n);
+      if (n) n.textContent = n.title = text;
+    }
+    const count = ({ model }, content) => {
+      model.executionState = "running";  // what takes the mark of an edited cell away
+      model.executionCount = content.ftlc ? content.execution_count : null;
+      model.executionState = "idle";
+    };
+    const spent = f => `${f.timing_ms.compile ? "compiled + " : ""}ran ${f.timing_ms.total.toFixed(0)} ms`;
+
+    // Live notebooks. One run at a time, in the order of the notebook. A cell runs once for each change, so circles end.
+    const lives = new WeakMap();         // panel -> { todo, done, typed, seen, timer, busy, mine }
+    const live = panel => !!panel.model?.getMetadata("ftlc_live") && isOurs(panel.sessionContext.session?.kernel);
+    const stateOf = panel => lives.get(panel) ?? (lives.set(panel, { todo: new Set(), done: new Set(), typed: null, seen: new Map(), timer: 0, busy: false, mine: new Set() }), lives.get(panel));
+
+    async function drain(panel) {
+      const s = stateOf(panel);
+      if (s.busy) return;
+      s.busy = true;
+      try {
+        while (s.todo.size && live(panel) && !panel.isDisposed && !drag) {
+          if (panel.sessionContext.session.kernel.status !== "idle") { await new Promise(r => setTimeout(r, 50)); continue; }
+          const cell = panel.content.widgets.find(c => s.todo.has(c.model.id));
+          if (!cell) { s.todo.clear(); break; }
+          const id = cell.model.id, source = cell.model.sharedModel.getSource();
+          s.todo.delete(id), s.done.add(id);
+          if (cell.model.type !== "code" || /^\s*%(?!%)/.test(source)) continue;                  // %reset and the like only when asked for
+          const run = request(panel, cell, { ftlc_auto: true, ftlc_limit: LIMIT });
+          s.mine.add(run.id);
+          const { content, outputs, ok } = await run.done;
+          s.mine.delete(run.id);
+          if (cell.isDisposed || cell.model.sharedModel.getSource() !== source) continue;        // more was typed; that runs next
+          const f = content.ftlc;
+          if (ok) {
+            show(cell, outputs, true);
+            count(cell, content);
+            note(cell, !f ? "" : f.held ? `not kept: ${f.held}. Shift+Enter keeps it` : spent(f));
+            for (const other of f?.stale ?? []) if (!s.done.has(other)) s.todo.add(other);
+          } else {                       // while it is being written the last good output stays
+            const half = s.typed === id && ["compile_error", "incomplete"].includes(f?.status);
+            if (!half) show(cell, outputs);
+            note(cell, content.ename === "IncompleteCode" ? "" : content.ename === "Interrupted" ? `stopped after ${LIMIT} s` : content.evalue);
+          }
+        }
+      } catch (e) { console.warn("ftlc-kernel:", e); }                                           // the kernel went away
+      finally { s.busy = false; }
+    }
+
+    function typed(panel) {
+      const cell = panel.content.activeCell, s = stateOf(panel);
+      if (!cell || cell.model.type !== "code" || drag) return;
+      const id = cell.model.id, source = cell.model.sharedModel.getSource();
+      if (!s.seen.has(id)) s.seen.set(id, source);
+      if (s.seen.get(id) === source) return;
+      s.seen.set(id, source);
+      if (!live(panel)) return;
+      clearTimeout(s.timer);
+      s.timer = setTimeout(() => {
+        if (s.seen.get(id) !== cell.model.sharedModel.getSource()) return;
+        s.typed = id, s.done.clear(), s.todo.add(id);
+        drain(panel);
+      }, PAUSE);
+    }
+
+    // Runs the user asked for, seen on the wire: the cells that use what they defined follow.
+    const wired = new WeakSet();
+    function wire(panel) {
+      const kernel = panel.sessionContext.session?.kernel;
+      if (!kernel || wired.has(kernel)) return;
+      wired.add(kernel);
+      kernel.anyMessage.connect((_, { msg, direction }) => {
+        const s = stateOf(panel);
+        if (direction === "send" && msg.header.msg_type === "execute_request" && !msg.metadata?.ftlc_auto && !msg.metadata?.ftlc_trial) {
+          clearTimeout(s.timer), s.typed = null, s.todo.delete(msg.metadata?.cellId);
+          const cell = panel.content.widgets.find(c => c.model.id === msg.metadata?.cellId);
+          if (cell) note(cell, "");
+        }
+        if (direction !== "recv" || msg.header.msg_type !== "execute_reply" || msg.parent_header.msg_id === undefined || s.mine.has(msg.parent_header.msg_id) || !live(panel)) return;
+        const f = msg.content.ftlc;
+        if (!f?.stale?.length) return;
+        s.done = new Set([f.cell_id]);
+        f.stale.forEach(id => s.todo.add(id));
+        setTimeout(() => drain(panel));
+      });
+    }
+
+    function button(panel) {
+      const w = new Widget({ node: document.createElement("button") });
+      w.node.className = "ftlc-live", w.node.textContent = "Live";
+      w.node.title = "Run cells while they are written, and the cells that use what they define";
+      const draw = () => { w.node.setAttribute("aria-pressed", String(!!panel.model?.getMetadata("ftlc_live"))); w.setHidden(!isOurs(panel.sessionContext.session?.kernel, draw)); };
+      w.node.onclick = () => {
+        panel.model.setMetadata("ftlc_live", !panel.model.getMetadata("ftlc_live"));
+        if (!live(panel)) panel.content.widgets.forEach(c => note(c, "")), stateOf(panel).todo.clear();
+        draw();
+      };
+      panel.toolbar.insertItem(10, "ftlc-live", w);
+      panel.context.ready.then(draw), panel.sessionContext.kernelChanged.connect(draw), panel.sessionContext.statusChanged.connect(draw);
+    }
+
+    // A slider belongs to the cell whose output it is in. While it moves the cell runs as a trial, like while dragging.
+    class Slider extends Widget {
+      constructor() {
+        super({ node: document.createElement("label") });
+        this.addClass("ftlc-slider");
+        this.text = document.createElement("span"), this.input = document.createElement("input"), this.value = document.createElement("output");
+        this.input.type = "range";
+        this.node.append(this.text, this.input, this.value);
+        this.input.oninput = () => { this.say(), this.move(false); };
+        this.input.onchange = () => this.move(true);
+      }
+      say() { this.value.textContent = this.data.whole ? Number(this.input.value).toLocaleString("en-US") : String(Number(Number(this.input.value).toPrecision(4))); }
+      async renderModel(model) {
+        const d = model.data[SLIDER];
+        if (this.held && this.data?.label === d.label) return;                                   // the hand on it knows better
+        this.data = d;
+        this.text.textContent = d.label;
+        Object.assign(this.input, { min: d.lo, max: d.hi, step: d.whole ? 1 : (d.hi - d.lo) / 1000 || "any" });
+        this.input.value = d.value;
+        this.say();
+      }
+      async move(keep) {
+        this.held = true, this.want = keep ? "keep" : this.want ?? "try";
+        if (this.running) return;
+        this.running = true;
+        try {
+          while (this.want) {
+            const keeping = this.want === "keep", panel = tracker.find(p => p.node.contains(this.node)), cell = panel?.content.widgets.find(c => c.node.contains(this.node));
+            this.want = null;
+            if (!cell || !isOurs(panel.sessionContext.session?.kernel)) break;
+            const { content, outputs, ok } = await request(panel, cell, { ftlc_inputs: { [this.data.label]: Number(this.input.value) }, ...(keeping ? {} : { ftlc_trial: true }) }).done;
+            if (cell.isDisposed) break;
+            if (keeping && !this.want) this.held = false;
+            show(cell, outputs, keeping);
+            if (keeping && ok) count(cell, content);
+            note(cell, ok ? spent(content.ftlc) : content.evalue);
+          }
+        } catch (e) { console.warn("ftlc-kernel:", e); }
+        finally { this.running = false; }
+      }
+    }
+
+    // The picture, and the values under the mouse. The picture stays an image, so nothing in it can run.
+    class Plot extends Widget {
+      constructor() {
+        super();
+        this.addClass("ftlc-plot");
+        this.img = document.createElement("img");
+        [this.line, this.dot, this.value] = ["line", "dot", "value"].map(n => Object.assign(document.createElement("div"), { className: "ftlc-" + n }));
+        this.node.append(this.img, this.line, this.dot, this.value);
+        this.node.onmousemove = e => { this.at = e.clientX; this.point(); };
+        this.node.onmouseleave = () => { this.at = null; this.point(); };
+      }
+      async renderModel(model) {
+        this.data = model.data[PLOT];
+        const svg = model.data["image/svg+xml"];
+        this.img.src = "data:image/svg+xml," + encodeURIComponent(Array.isArray(svg) ? svg.join("") : svg);
+        await this.img.decode().catch(() => {});
+        this.point();
+      }
+      point() {
+        const { box, y, x, names, from, to } = this.data, b = this.img.getBoundingClientRect(), n = y?.length;
+        const on = this.at != null && n && b.width;
+        for (const e of [this.line, this.dot, this.value]) e.style.display = on ? "block" : "none";
+        if (!on) return;
+        const scale = b.width / this.img.naturalWidth, [left, top, width, height, x0, x1, y0, y1] = box;
+        const X = i => x ? Number(x[i]) : from !== undefined ? from + (to - from) * i / (n - 1) : i;
+        const want = x0 + ((this.at - b.left) / scale - left) / width * (x1 - x0);
+        let i = 0;
+        for (let k = 1; k < n; k++) if (Math.abs(X(k) - want) < Math.abs(X(i) - want)) i = k;
+        const px = (left + (X(i) - x0) / (x1 - x0) * width) * scale, py = (top + (y1 - Number(y[i])) / (y1 - y0) * height) * scale;
+        Object.assign(this.line.style, { left: px + "px", top: top * scale + "px", height: height * scale + "px" });
+        Object.assign(this.dot.style, { left: px + "px", top: py + "px", display: isFinite(py) ? "block" : "none" });
+        this.value.textContent = `${names ? names[i] : "x " + Number(X(i).toPrecision(6))}   ${names ? "" : "y "}${Number(y[i]).toLocaleString("en-US", { maximumSignificantDigits: 6 })}`;
+        const right = px > b.width / 2;
+        Object.assign(this.value.style, { left: right ? "" : px + 10 + "px", right: right ? this.node.clientWidth - px + 10 + "px" : "", top: (top + 4) * scale + "px" });
+      }
+    }
+    const factories = [[SLIDER, Slider], [PLOT, Plot]].map(([mime, Kind]) => ({ safe: true, mimeTypes: [mime], createRenderer: () => new Kind() }));
+    const draws = registry => factories.forEach(f => registry.addFactory(f, -1));
+    draws(rendermime);
+
     const watch = panel => {
+      draws(panel.content.rendermime);
+      button(panel), wire(panel);
+      panel.sessionContext.kernelChanged.connect(() => wire(panel));
+      panel.content.activeCellChanged.connect((_, cell) => { if (cell?.model.type === "code") { const { seen } = stateOf(panel); if (!seen.has(cell.model.id)) seen.set(cell.model.id, cell.model.sharedModel.getSource()); } });
+      panel.content.modelContentChanged.connect(() => typed(panel));
       panel.content.modelContentChanged.connect(() => color(panel));
       panel.sessionContext.statusChanged.connect(() => color(panel));
     };
@@ -110,9 +335,9 @@
       document.body.classList.toggle("ftlc-over", !!(a && b));
     }
 
-    function show(cell, outputs) {
+    function show(cell, outputs, numbered) {
       const now = cell.model.outputs;
-      const same = now.length === outputs.length && outputs.every((o, k) => o.output_type === now.get(k).type && o.output_type !== "stream");
+      const same = now.length === outputs.length && outputs.every((o, k) => o.output_type === now.get(k).type && o.output_type !== "stream" && !(numbered && o.execution_count));
       if (same) outputs.forEach((o, k) => now.set(k, o));          // draws in place, without a flash
       else {
         now.clear(outputs.length > 0);
@@ -131,20 +356,11 @@
     async function pump(d) {
       if (d.running || !d.dirty) return;
       d.dirty = false;
-      const outputs = [];
-      const future = d.kernel.requestExecute({ code: d.cell.model.sharedModel.getSource(), store_history: false, stop_on_error: false, allow_stdin: false },
-                                             true, { cellId: d.cell.model.id, ftlc_trial: true });
-      future.onIOPub = ({ header, content }) => {
-        if (["stream", "display_data", "execute_result"].includes(header.msg_type)) outputs.push({ ...content, output_type: header.msg_type });
-        else if (header.msg_type === "clear_output") outputs.length = 0;
-      };
-      d.running = future.done.then(({ content }) => {
+      d.running = request(d.panel, d.cell, { ftlc_trial: true }).done.then(({ content, outputs, ok: good }) => {
         if (d.over === "undo") return;
         d.runs += 1;
-        const good = content.status === "ok";
         if (good) show(d.cell, outputs);
-        const ms = content.ftlc?.timing_ms.total;
-        label.textContent = (good ? `${content.ftlc.timing_ms.compile ? "compiled + " : ""}ran ${ms.toFixed(0)} ms` : content.ename ?? "stopped") + ` · ${d.runs} run${d.runs > 1 ? "s" : ""}`;
+        label.textContent = (good ? spent(content.ftlc) : content.ename ?? "stopped") + ` · ${d.runs} run${d.runs > 1 ? "s" : ""}`;
         place(d);
       }, () => {}).then(() => { d.running = null; if (!d.over) pump(d); });
     }
@@ -160,6 +376,7 @@
       const d = drag;
       if (!d) return;
       drag = null;
+      stateOf(d.panel).seen.set(d.cell.model.id, how === "undo" ? d.source : d.cell.model.sharedModel.getSource());   // it runs below, not as typing
       d.over = how;
       highlight(null), mark.classList.remove("ftlc-drag"), label.style.display = "none";
       if (!d.moved) {                     // a click: put the cursor there
@@ -188,7 +405,7 @@
       if (!t) return;
       e.preventDefault(), e.stopPropagation();
       t.panel.content.activeCellIndex = t.panel.content.widgets.indexOf(t.cell);
-      drag = { ...t, x: e.clientX, y: e.clientY, last: e.clientX, steps: 0, from: t.number.from, text: t.number.text, now: t.number.text(0),
+      drag = { ...t, x: e.clientX, y: e.clientY, last: e.clientX, steps: 0, source: t.cell.model.sharedModel.getSource(), from: t.number.from, text: t.number.text, now: t.number.text(0),
                outputs: t.cell.model.outputs.toJSON(), runs: 0, dirty: false, running: null, moved: false, over: null };
       mark.classList.add("ftlc-drag");
       place(drag);
@@ -228,8 +445,8 @@
   (window._JUPYTERLAB ??= {})["ftlc-kernel"] = {
     init: scope => { shared = scope; },
     get: async () => {
-      const { INotebookTracker } = await load("@jupyterlab/notebook");
-      const plugin = { id: "ftlc-kernel:drag-numbers", description: "Drag a number in a C++ cell and watch its output follow", autoStart: true, requires: [INotebookTracker], activate };
+      const [{ INotebookTracker }, { IRenderMimeRegistry }] = await Promise.all(["@jupyterlab/notebook", "@jupyterlab/rendermime"].map(load));
+      const plugin = { id: "ftlc-kernel:drag-numbers", description: "Drag a number in a C++ cell and watch its output follow; sliders, plots and live notebooks", autoStart: true, requires: [INotebookTracker, IRenderMimeRegistry], activate };
       return () => ({ __esModule: true, default: plugin });
     },
   };

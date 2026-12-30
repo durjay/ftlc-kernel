@@ -35,7 +35,7 @@ class Table:
 
     def _rest(self, shown):
         if self.count is None: return f"the first {shown} rows"
-        return f"{self.count} row{'s' * (self.count != 1)}" + (f", the first {shown} shown" if self.count > shown else "")
+        return f"{self.count:,} row{'s' * (self.count != 1)}" + (f", the first {shown} shown" if self.count > shown else "")
 
     def html(self) -> str:
         def td(v): return f'<td style="text-align: {"right" if isinstance(v, (int, float)) else "left"}{"; opacity: 0.5" if v is None else ""}">{html.escape(self._cell(v))}</td>'

@@ -15,13 +15,17 @@ With an ftlc that has `-fnumber-file`, every kind of value lives on between cell
 classes with virtual functions last one cell. Choose the compiler with `ftlc-kernel install --ftlc <path>` or the `FTLC` variable.
 
 - End a cell with an expression without `;` to see its value. `jup::html`, `jup::svg`, `jup::markdown`, `jup::json` and `jup::display(mime, data)` show rich output.
-- `plot(f, from, to)` draws a function, `plot(ys)` and `plot(xs, ys)` draw data. Change the cell and run it again to see the curve before in grey.
+- `plot(f, from, to)` draws a function, `plot(ys)` and `plot(xs, ys)` draw data, `bars(ys)` and `bars(names, ys)` draw bars. Change the cell and
+  run it again to see the curve before in grey. `.title("...")`, `.xlabel("...")`, `.ylabel("...")` and `.height(300)` may follow.
+- `auto n = slider("Each month", 0, 2000);` gives a slider in JupyterLab, and `stat("Total", n * 12)` a number in large type.
+- **Live**, a button in the toolbar of the notebook, runs cells while you type, and the cells that use what they define. There is no run button to
+  press, so leave it off for cells that delete files or send something.
 - In JupyterLab, drag a number in a cell that shows a plot, and the plot follows. With Alt, this works in every cell. Escape undoes it.
 - Tab after `.` or `->` lists members, also of local variables in the cell you are typing.
 - `%vars` lists live variables, `%flags -O3` sets compiler options, `%reset` starts over.
-- `<ftl/debug.h>`, `<string>`, `<vector>`, `<memory>` and `<iostream>` need no include.
+- Names of the standard library work without `std::` and without an include: `vector<int> v; sort(v.begin(), v.end());`
 
-## SQL, JavaScript and Lua
+## SQL, JavaScript, Lua and C
 
 A cell that starts with `%%sql`, `%%js` or `%%lua` is in that language and reads the C++ variables it names. A name after it stores the
 result in a C++ variable with a matching type:
@@ -40,7 +44,8 @@ means[0].mean      // means is a std::vector<means_row>
 ```
 
 SQL is SQLite and always there; JavaScript (QuickJS) and Lua 5.4 come with the `languages` extra. Each keeps its own tables and variables
-between cells. `plot` works in JavaScript and Lua too. [Details](docs/design.md#other-languages)
+between cells. `plot` and `bars` work in JavaScript and Lua too, and both see SQL tables by name.
+`%%c` compiles a C program, or just statements, with FTLC; it shares nothing with other cells. [Details](docs/design.md#other-languages)
 
 ## Agents
 

@@ -58,6 +58,9 @@ Starting a new binary instead of loading it would add about 100 ms per cell on m
 
 - `plot.hpp` is compiled only into programs that say `plot`. A `plot` of your own hides it; `jup::plot` always works.
 - The kernel keeps the last plots of each cell, and shows the curve from before the last change in grey.
+- A plot is drawn at the end of the statement that makes it, so labels can follow it. One kept in a variable is drawn when the variable is shown.
+- JupyterLab gets the values along with the picture and shows the one under the mouse. The picture stays an image, so nothing in a notebook from
+  somebody else can run through it.
 - The MCP server gives the range, the extremes and a few points in words in place of the picture.
 
 ## Other languages
@@ -66,7 +69,8 @@ Starting a new binary instead of loading it would add about 100 ms per cell on m
 each cell like the runner does, so a crash, an interrupt or a trial leaves it as it was. A cell takes about 1 ms, or 25 ms if it reads C++
 variables, because reading them compiles a small program. 100,000 structs take about 100 ms.
 
-C++ is the hub: the languages do not see each other's variables.
+C++ is the hub: the languages do not see each other's variables, but JavaScript and Lua can read the tables of SQL. A `%%sql` cell that runs again
+first drops the tables it made. `%%c` cells are programs of their own, compiled by FTLC as C.
 
 - **Reading.** The engine looks for names of C++ variables in the cell and sends those as JSON. The names and types of struct fields come
   from FTLC. What arrives is a copy: changing it is an error in SQL and JavaScript, and is lost in Lua.
@@ -79,6 +83,28 @@ C++ is the hub: the languages do not see each other's variables.
 - JavaScript has no browser or Node functions: no `fetch`, timers or modules. `let`, `const` and `class` at the top of a cell act like `var`, so a
   cell can run again. Whole numbers above 2^53 from C++ are rounded there.
 - C++ functions cannot be called from the other languages.
+
+## Names without std::
+
+FTLC first compiles the cell as written. If it does not know a name, and the name is one of about 160 in `names.py`, the kernel adds the include and a
+`using std::name;` and compiles again, about 8 ms once per name and session. A cell that compiles by itself never changes its meaning. If a later
+cell defines the name itself, as in `int max = 3;`, older cells go on meaning the one of `std`.
+
+## Live notebooks
+
+With Live on, a cell runs 150 ms after the last key. The reply names the cells that use what it defined, and those run next, in the order of the
+notebook, each once per change. While a cell does not compile, its last good output stays.
+
+- **Changes to other cells.** `v.push_back(3)` must not run once per key. Before an automatic run, the kernel compiles the cell with the variables of
+  other cells `const`, about 8 ms, only for cells that reach such variables. If that fails, the run is a trial: its output shows, and its effect
+  is dropped. When the cell that defines `v` has run since, the change is made, once.
+- FTLC 0.5 accepts `std::sort` and some other algorithms on `const` data, so calls of those are looked for by name.
+- **Not seen:** changes through a pointer, and in JavaScript and Lua changes to variables of other cells.
+- Files, the network and other programs are not undone. That is why Live is off until switched on; the notebook remembers it.
+- A run nobody asked for is stopped after 5 seconds.
+- Which cells use a name goes by the words in them, so a word in a comment can cause a run too many.
+
+A slider runs its cell as a trial while it moves and for real when it is let go. The kernel keeps its position until it restarts.
 
 ## Dragging numbers
 
