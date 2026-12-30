@@ -27,3 +27,10 @@ def test_kinds(code, kinds):
 @pytest.mark.parametrize("code", ["int f() {", "int x = 1", "/* a", "f(", "if (x)", "#if 1\nint x;"])
 def test_incomplete(code):
     with pytest.raises(Incomplete): split(code)
+
+
+def test_variables_are_multiplied():
+    kinds = lambda code, **k: [i.kind for i in split(code, **k)]
+    assert kinds("double x = 2; x * x") == ["var", "expr"] and kinds("int n = 5; n * n;") == ["var", "stmt"] and kinds("a & b", variables={"a"}) == ["expr"]
+    assert kinds("struct T {}; T * p;") == ["decl", "var"] and kinds("auto [a, b] = f(); a * b") == ["bind", "expr"]
+    assert kinds("int x = 1; struct x {}; x * p;") == ["var", "decl", "var"]

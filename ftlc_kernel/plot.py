@@ -10,6 +10,15 @@ BLUE, INK, LINE = "#338ced", "#7a7a7a", "#808080"
 FONT = "system-ui, -apple-system, 'Segoe UI', sans-serif"
 
 
+# Values from low to high. All of medium lightness, for the same reason.
+RAMP = (0x33, 0x8c, 0xed), (0x9a, 0x74, 0xe8), (0xd9, 0x5f, 0xa6), (0xe0, 0x7a, 0x2e)
+
+
+def ramp(t: float) -> str:
+    k = min(int(t * 3), 2)
+    return "#" + "".join(f"{round(a + (b - a) * (t * 3 - k)):02x}" for a, b in zip(RAMP[k], RAMP[k + 1]))
+
+
 def ticks(lo: float, hi: float, most: int, whole: bool = False) -> list[float]:
     """At most about `most` round numbers from lo to hi."""
     raw = max(hi / most - lo / most, 1e-300)
@@ -48,6 +57,8 @@ class Plot:
         self.options = json.loads(data[:size].decode(errors="replace")) if size else {}
         flat = array("d", data[size:])
         self.points = list(zip(flat[::2], flat[1::2]))
+        self.family = []                                     # (plot, color) of the other curves, see Family
+        self.pick = None                                     # what a click on each point writes into the cell
         self.good = [(x, y) for x, y in self.points if math.isfinite(x) and math.isfinite(y) and abs(x) < 8e307 and abs(y) < 8e307]
         # The curve this one replaced. Running the same thing again keeps the one from before.
         if before and before.raw == data: before = before.before
@@ -67,9 +78,9 @@ class Plot:
         except ValueError: high = HEIGHT
         top = TOP + (20 if self.title else 0)
         bottom = BOTTOM + (18 if o.get("xlabel") else 0)
-        y0, y1 = span([y for p in (self, self.before) if p for _, y in p.good] + [0.0] * bars, 0.05)
+        y0, y1 = span([y for p in (self, self.before, *(q for q, _ in self.family)) if p for _, y in p.good] + [0.0] * bars, 0.05)
         if bars: y0, y1 = (0.0 if min((y for _, y in self.good), default=0) >= 0 else y0), (0.0 if max((y for _, y in self.good), default=1) <= 0 else y1)
-        x0, x1 = span([x for p in (self, self.before) if p for x in p._x()], 0) if self.good else (0.0, 1.0)
+        x0, x1 = span([x for p in (self, self.before, *(q for q, _ in self.family)) if p and p.good for x in p._x()], 0) if self.good else (0.0, 1.0)
         xs = sorted({x for x, _ in self.good})
         slot = min((b - a for a, b in zip(xs, xs[1:])), default=1.0) or 1.0
         if bars and xs: x0, x1 = xs[0] - slot / 2, xs[-1] + slot / 2
@@ -111,7 +122,9 @@ class Plot:
             if run: runs.append(run)
             d = "".join("M" + "L".join(f"{px(x):.1f} {py(y):.1f}" for x, y in r) for r in runs)
             if d: out.append(f'<path d="{d}" fill="none" stroke-linejoin="round" stroke-linecap="round" {style}/>')
-        if bars:
+        if self.family:
+            for p, color in self.family: line(p, f'stroke="{color}" stroke-width="1.5" stroke-opacity="0.8"')
+        elif bars:
             wide = min(max(1.0, slot * sx - 2), 48)          # 2 pixels of air between bars
             for x, y in self.good:
                 a, b = sorted((py(y), py(0)))
@@ -123,7 +136,7 @@ class Plot:
         else:
             if self.before: line(self.before, f'stroke="{LINE}" stroke-opacity="0.85" stroke-width="1.5"')
             line(self, f'stroke="{BLUE}" stroke-width="2"')
-        if self.kind in ("data", "list") and self.count <= 30:
+        if self.kind in ("data", "list") and self.count <= 40 and not self.family:
             out += [f'<circle cx="{px(x):.1f}" cy="{py(y):.1f}" r="4" fill="{BLUE}"/>' for x, y in self.good]
         if self.before:
             for x, name, style in ((WIDTH - 186, o.get("name") or "this run", f'stroke="{BLUE}" stroke-width="2"'), (WIDTH - 104, "before", f'stroke="{LINE}" stroke-opacity="0.85" stroke-width="1.5"')):
@@ -135,10 +148,11 @@ class Plot:
     def bundle(self) -> dict:
         svg = self.svg()
         g = "{:.6g}".format
-        hover = dict(box=self.box, y=[g(y) for _, y in self.points] if self.good else [])
+        self.hover = hover = dict(box=self.box, y=[g(y) for _, y in self.points] if self.good else [])
         if self.kind == "data" or len(self.points) != self.count: hover["x"] = [g(x) for x, _ in self.points]
         elif self.kind == "bars": hover["x"], hover["names"] = [g(x) for x, _ in self.points], self.options.get("names")
         elif self.kind == "curve" and self.points: hover["from"], hover["to"] = self.points[0][0], self.points[-1][0]
+        if self.pick: hover["pick"] = self.pick
         # The JupyterLab extension takes the second, which needs the first; everything else shows the first.
         return {"image/svg+xml": svg, "application/vnd.ftlc.plot+json": hover, "text/plain": self.text()}
 
@@ -167,7 +181,7 @@ class Stat:
 
     def bundle(self) -> dict:
         return {"text/html": f'<div style="opacity: 0.7">{html.escape(self.label)}</div><div style="font-size: 28px; font-weight: 600; line-height: 1.3">{html.escape(self.value)}</div>',
-                "text/plain": self.text()}
+                "application/vnd.ftlc.stat+json": dict(label=self.label, value=self.value), "text/plain": self.text()}
 
 
 class Slider:
@@ -179,3 +193,50 @@ class Slider:
     def text(self) -> str: return f"{self.label} = {self.data['value']:g} (from {self.data['lo']:g} to {self.data['hi']:g})"
 
     def bundle(self) -> dict: return {"application/vnd.ftlc.slider+json": self.data, "text/plain": self.text()}
+
+
+def against(name: str, label: str, some: list) -> Plot:
+    """A number that a cell shows, for each value of an input: some is [(text, value, number)]."""
+    options = json.dumps(dict(xlabel=name, title=label)).encode()
+    p = Plot(f"{MIME};data;{len(some)};{len(options)}", options + array("d", [z for _, v, y in some for z in (v, y)]).tobytes())
+    p.pick = [text for text, *_ in some]
+    return p
+
+
+class Family:
+    """The same plot for many values of an input: some is [(text, value, Plot)]."""
+    def __init__(self, name: str, some: list):
+        self.name, self.some = name, some
+
+    def text(self) -> str: return f"{len(self.some)} plots, {self.name} from {self.some[0][0]} to {self.some[-1][0]}"
+
+    def bundle(self) -> dict:
+        values = [v for _, v, _ in self.some]
+        lo, wide = min(values), (max(values) - min(values)) or 1.0
+        with_points = [(text, thin(p), ramp((v - lo) / wide)) for text, v, p in self.some if p.good]
+        first = with_points[0][1] if with_points else self.some[0][2]
+        whole = Plot(f"{MIME};{'data' if first.kind == 'bars' else first.kind};0", b"")
+        whole.options, whole.points, whole.good, whole.count = {k: v for k, v in first.options.items() if k != "name"}, first.points, first.good, first.count
+        whole.family = [(p, color) for _, p, color in with_points]
+        svg = whole.svg()
+        left, top, width, height, x0, x1, y0, y1 = whole.box
+        # Which color is which value.
+        a, b = html.escape(self.some[0][0]), html.escape(self.some[-1][0])
+        x = WIDTH - RIGHT - 7 * len(b) - 6
+        key = "".join(f'<path d="M{x - 90 + 9 * i} 11h9.5" stroke="{ramp(i / 9)}" stroke-width="4"/>' for i in range(10))
+        name = html.escape(self.name if len(self.name) < 24 else self.name[:22] + "...")
+        key += f'<text x="{x - 96}" y="15" text-anchor="end">{name} {a}</text><text x="{x + 6}" y="15">{b}</text>'
+        curves = [dict(text=text, color=color, points=[[round(left + (x - x0) / (x1 - x0) * width, 1), round(top + (y1 - y) / (y1 - y0) * height, 1)] for x, y in p.good])
+                  for text, p, color in with_points]
+        return {"image/svg+xml": svg.replace("</svg>", key + "</svg>"), "application/vnd.ftlc.family+json": dict(name=self.name, curves=curves), "text/plain": self.text()}
+
+
+def thin(p: Plot, most: int = 160) -> Plot:
+    """With fewer points, for a picture of many curves."""
+    if len(p.points) <= most: return p
+    q = Plot(f"{MIME};{p.kind};0", b"")
+    q.options, q.count = p.options, most
+    q.points = [p.points[i * (len(p.points) - 1) // (most - 1)] for i in range(most)]
+    keep = set(p.good) if len(p.good) < len(p.points) else None
+    q.good = [z for z in q.points if keep is None or z in keep]
+    return q if q.good else p

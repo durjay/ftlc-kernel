@@ -121,6 +121,20 @@ While a number is dragged, the extension sends the cell again each time the text
 - Only cells that show a plot react to plain dragging, because every step runs the cell. Alt allows it in the others.
 - With live threads there is no process to return to, so trials are refused.
 
+## Ranges and wanted results
+
+`explore.py` runs one cell many times as trials. Each value is a program of its own, so whatever the number means, also an array size, just works.
+
+- **Range.** Right-clicking a number runs the cell for 33 values, by default from 0 to twice the number, in about half a second. Curves are drawn while
+  more arrive. A number the cell shows is drawn against the values. Whole numbers stay whole.
+- **Wanted result.** Dragging a `stat` searches for the input: first two values around the target, then regula falsi between them, about 6 programs for
+  a slider and 2 more for each further step of the same drag. The input is a slider if one matters, or else the first `name = number` that does.
+  The answer is one of the steps of the input, so it can miss the target a little; if no value reaches it within 3 seconds, the closest one found is taken and the cell says so.
+  A result that jumps, or that rises and falls, can have answers that are not found.
+- A single run may take 1 second and a range 5. Values that fail are counted and left out.
+- Files and network are not undone, and here a cell runs dozens of times.
+- For agents, the MCP tools `try_values` and `find_value` do the same and answer with a table or a sentence.
+
 ## Completion
 
 FTLC has no completion mode, but it reports every unknown member of a program in one run. After `expr.` or `expr->`, the engine asks about

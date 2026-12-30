@@ -18,6 +18,8 @@ classes with virtual functions last one cell. Choose the compiler with `ftlc-ker
 - `plot(f, from, to)` draws a function, `plot(ys)` and `plot(xs, ys)` draw data, `bars(ys)` and `bars(names, ys)` draw bars. Change the cell and
   run it again to see the curve before in grey. `.title("...")`, `.xlabel("...")`, `.ylabel("...")` and `.height(300)` may follow.
 - `auto n = slider("Each month", 0, 2000);` gives a slider in JupyterLab, and `stat("Total", n * 12)` a number in large type.
+- Right-click a number in a cell that shows something to run the cell for a whole range of values; click a curve to take its value.
+- Drag the number of a `stat` to find the input that gives it: the slider of the cell moves, or else a number like `double angle = 45;`.
 - **Live**, a button in the toolbar of the notebook, runs cells while you type, and the cells that use what they define. There is no run button to
   press, so leave it off for cells that delete files or send something.
 - In JupyterLab, drag a number in a cell that shows a plot, and the plot follows. With Alt, this works in every cell. Escape undoes it.
@@ -57,6 +59,8 @@ uv pip install -e '.[mcp]'
 claude mcp add ftlc -- "$PWD/.venv/bin/ftlc-kernel" mcp     # or this command in any other MCP client
 ```
 
+Besides running code, it can try many values of a number at once (`try_values`) and find the one that gives a wanted result (`find_value`).
+
 `ftlc-kernel agent` does the same for programs: `{"code": "..."}`, `{"op": "vars"}` or `{"op": "reset"}`, one per line, with answers in JSON.
 
 Cells run with your full rights: use a [sandbox](docs/design.md#sandbox) for an agent you do not watch.
@@ -64,7 +68,7 @@ Cells run with your full rights: use a [sandbox](docs/design.md#sandbox) for an 
 ## Tests
 
 ```sh
-.venv/bin/python -m pytest tests     # about 15 s; one part needs Chrome and is skipped without it
+.venv/bin/python -m pytest tests     # about 45 s; one part needs Chrome and is skipped without it
 .venv/bin/python bench/latency.py    # about 30 s
 ```
 

@@ -6,7 +6,7 @@ import anyio
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
-from . import __version__
+from . import __version__, explore
 from .engine import Result, Session
 
 IMAGES = ("image/png", "image/jpeg", "image/gif", "image/webp")      # what models can look at; SVG goes as text
@@ -137,6 +137,39 @@ class Server:
         parts += [f"{name}:\n{t}" for name, t in text.items() if t.size]
         return CallToolResult(content=[TextContent(type="text", text="\n".join(parts)), *images], is_error=r.status != "ok")
 
+    async def explore(self, work) -> str:
+        """Runs work(session), which returns text, for at most a minute."""
+        got = []
+
+        def job(s):
+            try: got.append(work(s))
+            except ValueError as e: got.append(e)
+        await self.use(job, 60)
+        if isinstance(got[0], ValueError): raise ToolError(str(got[0]))
+        return capped(got[0])
+
+    async def try_values(self, code: str, name: str, low: float, high: float, count: int = 11) -> str:
+        """Run code once for each of `count` values from low to high of one number in it, and compare the results in a table.
+
+        `name` is a variable that the code starts with a number, as in `double angle = 45;`, or a slider(). The table has the value of
+        a last expression if that is a number, each stat(label, number), and the lowest, highest and last point of each plot.
+        The session stays as it was. Each value takes about 20 ms on top of what the code itself needs."""
+        def work(s):
+            where = explore.find(code, name, explore.attempt(s, code, {}, "", 10))
+            return explore.sweep(s, code, where, low, high, max(2, min(count, 200)), seconds=50, each=10).text()
+        return await self.explore(work)
+
+    async def find_value(self, code: str, target: float, name: str | None = None) -> str:
+        """Find the number to write in the code so that its result comes closest to `target`.
+
+        The result is the first stat(label, number) of the code, or else the value of its last expression. `name` is the variable to
+        change, as for try_values; without it, the first number that changes the result is taken. The session stays as it was."""
+        def work(s):
+            where = explore.find(code, name, explore.attempt(s, code, {}, "", 10)) if name else None
+            f = explore.seek(s, code, target, where=where, seconds=30, each=10)
+            return f"{f.where.name} = {f.text} gives {f.got:.10g}" + ("" if f.reached else f"; no value that was tried gets to {target:g}") + f" ({f.runs} runs)"
+        return await self.explore(work)
+
     async def variables(self) -> str:
         """The name and current value of every live variable of the session."""
         out = {}
@@ -159,6 +192,7 @@ def build() -> MCPServer:
         finally: server.close()
     m = MCPServer("ftlc", title="C++23 (FTLC)", version=__version__, instructions=GUIDE, lifespan=lifespan, log_level="WARNING")
     m.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=True), structured_output=False)(server.run)
+    for t in (server.try_values, server.find_value): m.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=True), structured_output=False)(t)
     m.tool(annotations=ToolAnnotations(read_only_hint=True), structured_output=False)(server.variables)
     m.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=False), structured_output=False)(server.reset)
     m.stop = server.close

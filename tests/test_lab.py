@@ -244,3 +244,69 @@ def test_live_notebook(tmp_path_factory):
         wait(lambda: note(page, 7) == "stopped after 5 s", 15)
         write(page, 0, "7", "8")
         wait(lambda: page.output(2).endswith("25"))
+
+
+def test_ranges_and_results(tmp_path_factory):
+    ball = ("double angle = 45;\ndouble vx = 30 * cos(angle / 57.3), vy = 30 * sin(angle / 57.3);\nvector<double> xs{0}, ys{2};\n"
+            "while (ys.back() > 0) {\n  vy -= .098;\n  xs.push_back(xs.back() + vx / 100);\n  ys.push_back(ys.back() + vy / 100);\n}\nplot(xs, ys)")
+    cells = [ball, 'auto monthly = slider("Each month", 0, 2000);\nstat("Total", "$" + group(monthly * 100.0));', "monthly", 'double x = 2.0; // \U0001f600\nstat("Square", x * x);', "angle"]
+    with jupyterlab(tmp_path_factory.mktemp("ranges"), cells) as page:
+        for k in range(5): run(page, k)
+        wait(lambda: page.output(4).endswith("45") and page.output(2).endswith("0"))
+        first = page.picture(0)
+
+        def open_range():
+            x, y = page.find(0, "45")
+            page.call("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y, button="right", buttons=2, clickCount=1)
+            page.call("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y, button="right", clickCount=1)
+            return wait(lambda: (t := page.js("document.querySelector('.ftlc-range')?.innerText ?? ''")) and "33 runs" in t and t)
+        assert "angle" in open_range() and page.js("document.querySelector('.ftlc-range input[name=hi]').value") == "90"
+        assert page.js("document.querySelector('.lm-Menu')") is None
+        b = page.js("(b => [b.x, b.y, b.width])(document.querySelector('.ftlc-pick img').getBoundingClientRect())")
+        page.mouse("mouseMoved", b[0] + 240, b[1] + 100, held=False)
+        shown = page.js("document.querySelector('.ftlc-pick .ftlc-value').textContent")
+        assert re.fullmatch(r"angle = \d+", shown)
+        off = page.js("(() => { const n = document.querySelector('.ftlc-pick'), p = n.querySelector('path'), q = p.getPointAtLength(0), m = p.getScreenCTM(); return m.a * q.x + m.e - n.querySelector('img').getBoundingClientRect().x - q.x; })()")
+        assert abs(off) < 1                                  # the marked curve lies on its line
+        if "SHOT4" in os.environ: page.shot(os.environ["SHOT4"])
+        key(page, "Escape", 27)
+        wait(lambda: page.picture(0) == first and page.js("document.querySelector('.ftlc-range')") is None)
+        assert page.source(0) == ball
+
+        open_range()
+        page.mouse("mouseMoved", b[0] + 240, b[1] + 100, held=False)
+        page.mouse("mousePressed", b[0] + 240, b[1] + 100), page.mouse("mouseReleased", b[0] + 240, b[1] + 100)
+        value = shown.split()[-1]
+        wait(lambda: page.source(0) == ball.replace("45", value))
+        wait(lambda: page.picture(0).count("<path") < 20 and page.js("document.querySelector('.ftlc-range')") is None)
+        run(page, 4)
+        wait(lambda: page.output(4).endswith("\n" + value))
+
+        def pull(k, pixels):
+            x, y = page.js(f"(b => [b.x + b.width / 2, b.y + b.height / 2])(document.querySelectorAll('.ftlc-number-text')[{k}].getBoundingClientRect())")
+            page.mouse("mouseMoved", x, y, held=False), page.mouse("mousePressed", x, y)
+            for i in range(8, pixels + 1, 8):
+                page.mouse("mouseMoved", x + i, y)
+                time.sleep(0.02)
+            return x + pixels, y
+        page.js("(i => { i.value = 500; i.dispatchEvent(new Event('change')); })(document.querySelector('.ftlc-slider input'))")
+        wait(lambda: "$50,000" in page.output(1))
+        x, y = pull(0, 80)                                   # 200 pixels double it, so 80 add 40%
+        assert "$70,000" in page.output(1)                   # the number follows the hand
+        wait(lambda: "Each month = 700" in note(page, 1) and page.js("document.querySelector('.ftlc-slider input').value") == "700")
+        if "SHOT5" in os.environ: page.shot(os.environ["SHOT5"])
+        page.mouse("mouseReleased", x, y)
+        run(page, 2)
+        wait(lambda: page.output(2).endswith("700"))
+
+        x, y = pull(1, 48)                                   # no slider: the number in the text changes, but only at the end
+        wait(lambda: "x = 2.2" in note(page, 3))
+        assert "x = 2.0" in page.source(3)
+        key(page, "Escape", 27)
+        page.mouse("mouseReleased", x, y)
+        wait(lambda: page.output(3) == "Square\n4" and note(page, 3) == "")
+        x, y = pull(1, 48)
+        wait(lambda: "x = 2.2" in note(page, 3))
+        page.mouse("mouseReleased", x, y)
+        wait(lambda: re.search(r"double x = 2\.2\d+; // \U0001f600", page.source(3)))
+        wait(lambda: page.output(3).startswith("Square\n4.9"))

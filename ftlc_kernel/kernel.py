@@ -1,10 +1,11 @@
 """The Jupyter kernel: maps Session results to the Jupyter message protocol."""
 from __future__ import annotations
-import base64, json, threading
+import base64, json, threading, time
 from ipykernel.kernelbase import Kernel
 from . import __version__
 from .engine import Session
-from .plot import Plot, Slider, Stat
+from . import explore
+from .plot import Family, Plot, Slider, Stat
 
 RED, BOLD, DIM, OFF = "\x1b[31m", "\x1b[1m", "\x1b[2m", "\x1b[0m"
 
@@ -57,7 +58,7 @@ class FtlcKernel(Kernel):
             self.send_response(self.iopub_socket, "display_data", dict(data={mime: value}, metadata={}))
 
         def rich(x):
-            if not silent: self.send_response(self.iopub_socket, "display_data", dict(data=x.bundle(), metadata=dict(ftlc_plot=True) if isinstance(x, (Plot, Slider, Stat)) else {}))
+            if not silent: self.send_response(self.iopub_socket, "display_data", dict(data=x.bundle(), metadata=dict(ftlc_plot=True) if isinstance(x, (Family, Plot, Slider, Stat)) else {}))
 
         s.count = self.execution_count - 1               # diagnostics name the cell as the notebook shows it
         # While a number is dragged (labextension/static/lab.js), a cell should compile fast, unless its own work takes longer than that saves.
@@ -65,7 +66,13 @@ class FtlcKernel(Kernel):
         trial, auto, flags = bool(meta.get("ftlc_trial")), meta.get("ftlc_auto"), s.flags
         stop = threading.Timer(float(meta.get("ftlc_limit") or 0), s.interrupt)
         if meta.get("ftlc_limit"): stop.start()
-        if trial and cell_id not in self.slow: s.flags = [f for f in flags if not f.startswith("-O")] + ["-O0"]
+        if (trial or "ftlc_sweep" in meta or "ftlc_seek" in meta) and cell_id not in self.slow: s.flags = [f for f in flags if not f.startswith("-O")] + ["-O0"]
+        if want := meta.get("ftlc_sweep") or meta.get("ftlc_seek"):
+            try: return dict(ok, ftlc=self._explore(code, want, "ftlc_seek" in meta, cell_id or "", rich))
+            except ValueError as e: return dict(status="error", ename="NotFound", evalue=str(e), traceback=[str(e)], execution_count=self.execution_count)
+            finally:
+                s.flags = flags
+                stop.cancel()
         try: r = s.execute(code, (lambda n, t: None) if silent else self._text, display, cell_id or "", on_rich=rich, trial=trial,
                           inputs=meta.get("ftlc_inputs"), auto=bool(auto))
         finally:
@@ -88,6 +95,30 @@ class FtlcKernel(Kernel):
         # The whole result travels with the error, so an agent on the Jupyter protocol needs no text parsing.
         if not silent: self.send_response(self.iopub_socket, "error", dict(err, ftlc=info))
         return dict(err, status="error", execution_count=self.execution_count, ftlc=info)
+
+    def _explore(self, code, want, seek, cell_id, show):
+        """Many trials for one request: see explore.py. The extension asks for them with a number of the cell (from, to) or a slider (input)."""
+        s, where = self.session_cpp, None
+        if "from" in want: where = explore.Literal(explore.name_at(code, want["from"]), want["from"], want["to"], code[want["from"]:want["to"]])
+        if seek:
+            f = explore.seek(s, code, float(want["target"]), int(want.get("which", 0)), where, cell_id)
+            at = dict(input=f.where.name) if isinstance(f.where, explore.Knob) else {"from": f.where.at, "to": f.where.end, "name": f.where.name}
+            return dict(at, text=f.text, got=f.got, reached=f.reached, runs=f.runs)
+        shown = time.monotonic()
+
+        def step(sw):
+            nonlocal shown
+            if time.monotonic() - shown < 0.15 or not sw.good: return
+            shown = time.monotonic()
+            self.send_response(self.iopub_socket, "clear_output", dict(wait=True))
+            for p in sw.pictures(): show(p)
+        sw = explore.sweep(s, code, where, want.get("lo"), want.get("hi"), cell_id=cell_id, on_step=step)
+        if not sw.good: raise ValueError(sw.tried[0][2].error if sw.tried else "stopped")
+        pictures = sw.pictures()
+        if not pictures: raise ValueError("the cell shows no plot and no number that could be compared")
+        self.send_response(self.iopub_socket, "clear_output", dict(wait=True))
+        for p in pictures: show(p)
+        return dict(name=sw.name, lo=sw.lo, hi=sw.hi, runs=len(sw.tried), planned=sw.planned, failed=len(sw.tried) - len(sw.good), ms=round(sw.ms))
 
     def _magic(self, code, ok):
         s, words = self.session_cpp, code.split()

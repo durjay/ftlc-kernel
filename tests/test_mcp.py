@@ -27,7 +27,7 @@ def children(pid):
 def test_tools_and_state():
     async def t(c):
         tools = {x.name: x for x in (await c.list_tools()).tools}
-        assert set(tools) == {"run", "variables", "reset"} and tools["variables"].annotations.read_only_hint
+        assert set(tools) == {"run", "variables", "reset", "try_values", "find_value"} and tools["variables"].annotations.read_only_hint
         assert tools["run"].input_schema["required"] == ["code"] and "self" not in tools["run"].input_schema["properties"]
         assert "defined: v" in await run(c, "std::vector<int> v{1, 2};")
         text = await run(c, 'v.push_back(3); std::cout << "hi"; v')
@@ -35,6 +35,22 @@ def test_tools_and_state():
         assert (await c.call_tool("variables", {})).content[0].text == "v = [1, 2, 3]"
         await c.call_tool("reset", {})
         assert (await c.call_tool("variables", {})).content[0].text == "no variables"
+    with_client(t)
+
+
+def test_many_values():
+    async def t(c):
+        await run(c, "double k = 2;")
+        async def call(tool, **kw):
+            r = await c.call_tool(tool, kw)
+            return r.is_error, r.content[0].text
+        bad, text = await call("try_values", code="double x = 3; k * x", name="x", low=0, high=4, count=3)
+        assert not bad and text.split("\n") == ["x | value", "0 | 0", "2 | 4", "4 | 8"]
+        assert "x = 3.5 gives 7" in (await call("find_value", code="double x = 3.0; k * x", target=7))[1]
+        assert "no value that was tried" in (await call("find_value", code="double x = 3.0; x * x", target=-7, name="x"))[1]
+        bad, text = await call("try_values", code="double x = 3; k * x", name="y", low=0, high=4)
+        assert bad and "it does for: x" in text
+        assert "k = 2" == (await c.call_tool("variables", {})).content[0].text
     with_client(t)
 
 

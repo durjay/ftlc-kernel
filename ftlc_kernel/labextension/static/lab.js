@@ -1,4 +1,5 @@
 // Drag a number in a C++ cell: every change is compiled and run, and the output follows.
+// Right-click a number to try a range of values, and drag the number of a stat() to find the input that gives it.
 // Move a slider(), and the same happens. Point at a plot, and it tells the values.
 // With "Live" on in the toolbar of the notebook, cells also run while they are written, and so do the cells that use what they define.
 //
@@ -46,7 +47,8 @@
     return null;
   }
 
-  const SLIDER = "application/vnd.ftlc.slider+json", PLOT = "application/vnd.ftlc.plot+json";
+  const SLIDER = "application/vnd.ftlc.slider+json", PLOT = "application/vnd.ftlc.plot+json",
+        STAT = "application/vnd.ftlc.stat+json", FAMILY = "application/vnd.ftlc.family+json";
   const PAUSE = 150;                     // ms without a key before a live cell runs
   const LIMIT = 5;                       // seconds after which a run nobody asked for is stopped
 
@@ -74,12 +76,23 @@
       .ftlc-plot .ftlc-dot { position: absolute; width: 8px; height: 8px; margin: -5px 0 0 -5px; border-radius: 50%; background: #328cf0; border: 1px solid var(--jp-layout-color0, #fff); pointer-events: none; display: none; }
       .ftlc-plot .ftlc-value { position: absolute; padding: 1px 6px; white-space: pre; pointer-events: none; display: none; border-radius: 4px; font: 12px var(--jp-ui-font-family, sans-serif);
                                font-variant-numeric: tabular-nums; color: var(--jp-ui-font-color1); background: var(--jp-layout-color2); }
+      .ftlc-plot svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+      .ftlc-pick, .ftlc-pick * { cursor: pointer; }
+      .ftlc-stat .ftlc-number-text { font-size: 28px; font-weight: 600; line-height: 1.3; width: max-content; user-select: none; }
+      .ftlc-stat .ftlc-label { opacity: .7; }
+      .ftlc-stat[data-number] .ftlc-number-text { cursor: ew-resize; }
+      .ftlc-stat[data-number] .ftlc-number-text:hover, .ftlc-stat.ftlc-aim .ftlc-number-text { text-decoration: underline dotted 2px; text-underline-offset: 5px; }
+      .ftlc-range { position: fixed; z-index: 1001; display: flex; gap: 6px; align-items: center; padding: 6px 10px; border-radius: 6px; box-shadow: var(--jp-elevation-z6, 0 2px 8px #0006);
+                    font: var(--jp-ui-font-size1, 13px) var(--jp-ui-font-family, sans-serif); font-variant-numeric: tabular-nums; color: var(--jp-ui-font-color1); background: var(--jp-layout-color1);
+                    border: 1px solid var(--jp-border-color1); }
+      .ftlc-range input { width: 72px; font: inherit; color: inherit; background: var(--jp-input-background, transparent); border: 1px solid var(--jp-border-color1); border-radius: 3px; padding: 2px 4px; }
+      .ftlc-range span { color: var(--jp-ui-font-color2); }
       .ftlc-live { cursor: pointer; padding: 0 8px; border: 0; border-radius: 4px; background: none; color: var(--jp-ui-font-color2); font: var(--jp-ui-font-size1, 13px) var(--jp-ui-font-family, sans-serif); }
       .ftlc-live[aria-pressed=true] { color: #fff; background: #2e7d32; }
       .ftlc-over .cm-content, .ftlc-over .cm-content * { cursor: ew-resize !important; }`;
     document.head.append(style);
     document.body.append(mark, label);
-    let drag = null;
+    let drag = null, range = null, aim = null;
 
     // Cells in another language get its colors.
     const CPP = "text/x-c++src", MIME = { sql: "text/x-sql", js: "text/javascript", javascript: "text/javascript", lua: "text/x-lua", c: "text/x-csrc", py: "text/x-python", python: "text/x-python" };
@@ -92,15 +105,18 @@
       }
     };
     // Runs the text of a cell and collects its outputs instead of showing them.
-    function request(panel, cell, meta) {
+    function request(panel, cell, meta, code, onDraft) {
       const outputs = [];
       const future = panel.sessionContext.session.kernel.requestExecute(
-        { code: cell.model.sharedModel.getSource(), store_history: false, stop_on_error: false, allow_stdin: false }, true, { cellId: cell.model.id, ...meta });
+        { code: code ?? cell.model.sharedModel.getSource(), store_history: false, stop_on_error: false, allow_stdin: false }, true, { cellId: cell.model.id, ...meta });
       future.onIOPub = ({ header, content }) => {
         if (["stream", "display_data", "execute_result", "error"].includes(header.msg_type)) {
           const { ftlc, ...rest } = content;
           outputs.push({ ...rest, output_type: header.msg_type });
-        } else if (header.msg_type === "clear_output") outputs.length = 0;
+        } else if (header.msg_type === "clear_output") {
+          if (outputs.length) onDraft?.([...outputs]);
+          outputs.length = 0;
+        }
       };
       return { id: future.msg.header.msg_id, done: future.done.then(({ content }) => ({ content, outputs, ok: content.status === "ok" })) };
     }
@@ -129,7 +145,7 @@
       if (s.busy) return;
       s.busy = true;
       try {
-        while (s.todo.size && live(panel) && !panel.isDisposed && !drag) {
+        while (s.todo.size && live(panel) && !panel.isDisposed && !drag && !range && !aim) {
           if (panel.sessionContext.session.kernel.status !== "idle") { await new Promise(r => setTimeout(r, 50)); continue; }
           const cell = panel.content.widgets.find(c => s.todo.has(c.model.id));
           if (!cell) { s.todo.clear(); break; }
@@ -158,6 +174,7 @@
     }
 
     function typed(panel) {
+      if (range && !range.cell.isDisposed && range.cell.model.sharedModel.getSource() !== range.source) closeRange(true);
       const cell = panel.content.activeCell, s = stateOf(panel);
       if (!cell || cell.model.type !== "code" || drag) return;
       const id = cell.model.id, source = cell.model.sharedModel.getSource();
@@ -181,7 +198,7 @@
       wired.add(kernel);
       kernel.anyMessage.connect((_, { msg, direction }) => {
         const s = stateOf(panel);
-        if (direction === "send" && msg.header.msg_type === "execute_request" && !msg.metadata?.ftlc_auto && !msg.metadata?.ftlc_trial) {
+        if (direction === "send" && msg.header.msg_type === "execute_request" && !Object.keys(msg.metadata ?? {}).some(k => /^ftlc_(auto|trial|sweep|seek)$/.test(k))) {
           clearTimeout(s.timer), s.typed = null, s.todo.delete(msg.metadata?.cellId);
           const cell = panel.content.widgets.find(c => c.model.id === msg.metadata?.cellId);
           if (cell) note(cell, "");
@@ -261,9 +278,11 @@
         this.node.append(this.img, this.line, this.dot, this.value);
         this.node.onmousemove = e => { this.at = e.clientX; this.point(); };
         this.node.onmouseleave = () => { this.at = null; this.point(); };
+        this.node.onclick = () => { if (this.data.pick && this.near !== undefined) pick(this.node, this.data.pick[this.near]); };
       }
       async renderModel(model) {
         this.data = model.data[PLOT];
+        this.toggleClass("ftlc-pick", !!this.data.pick);
         const svg = model.data["image/svg+xml"];
         this.img.src = "data:image/svg+xml," + encodeURIComponent(Array.isArray(svg) ? svg.join("") : svg);
         await this.img.decode().catch(() => {});
@@ -279,6 +298,7 @@
         const want = x0 + ((this.at - b.left) / scale - left) / width * (x1 - x0);
         let i = 0;
         for (let k = 1; k < n; k++) if (Math.abs(X(k) - want) < Math.abs(X(i) - want)) i = k;
+        this.near = i;
         const px = (left + (X(i) - x0) / (x1 - x0) * width) * scale, py = (top + (y1 - Number(y[i])) / (y1 - y0) * height) * scale;
         Object.assign(this.line.style, { left: px + "px", top: top * scale + "px", height: height * scale + "px" });
         Object.assign(this.dot.style, { left: px + "px", top: py + "px", display: isFinite(py) ? "block" : "none" });
@@ -287,7 +307,202 @@
         Object.assign(this.value.style, { left: right ? "" : px + 10 + "px", right: right ? this.node.clientWidth - px + 10 + "px" : "", top: (top + 4) * scale + "px" });
       }
     }
-    const factories = [[SLIDER, Slider], [PLOT, Plot]].map(([mime, Kind]) => ({ safe: true, mimeTypes: [mime], createRenderer: () => new Kind() }));
+    // A plot for many values of a number. The curve under the mouse says which value it is; a click takes that value.
+    class Family extends Widget {
+      constructor() {
+        super();
+        this.addClass("ftlc-plot"), this.addClass("ftlc-pick");
+        this.img = document.createElement("img"), this.over = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        this.path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        for (const [k, v] of Object.entries({ fill: "none", "stroke-width": 4, "stroke-linejoin": "round", "stroke-linecap": "round" })) this.path.setAttribute(k, v);
+        this.over.append(this.path);
+        this.over.setAttribute("preserveAspectRatio", "xMinYMin meet");                             // the box may be wider than the picture
+        this.value = Object.assign(document.createElement("div"), { className: "ftlc-value" });
+        this.node.append(this.img, this.over, this.value);
+        this.node.onmousemove = e => this.point(e);
+        this.node.onmouseleave = () => { this.near = null, this.path.setAttribute("d", ""), this.value.style.display = "none"; };
+        this.node.onclick = () => { if (this.near) pick(this.node, this.near.text); };
+      }
+      async renderModel(model) {
+        this.data = model.data[FAMILY], this.near = null;
+        this.path.setAttribute("d", ""), this.value.style.display = "none";
+        const svg = model.data["image/svg+xml"];
+        this.img.src = "data:image/svg+xml," + encodeURIComponent(Array.isArray(svg) ? svg.join("") : svg);
+        await this.img.decode().catch(() => {});
+        this.over.setAttribute("viewBox", `0 0 ${this.img.naturalWidth} ${this.img.naturalHeight}`);
+      }
+      point(e) {
+        const b = this.img.getBoundingClientRect(), scale = b.width / this.img.naturalWidth;
+        if (!scale) return;
+        const x = (e.clientX - b.left) / scale, y = (e.clientY - b.top) / scale;
+        let best = Infinity;
+        for (const c of this.data.curves) for (let k = 0; k < c.points.length; k++) {               // the distance to each piece of each curve
+          const [ax, ay] = c.points[k], [bx, by] = c.points[k + 1] ?? c.points[k], dx = bx - ax, dy = by - ay;
+          const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+          const d = (ax + t * dx - x) ** 2 + (ay + t * dy - y) ** 2;
+          if (d < best) best = d, this.near = c;
+        }
+        if (!this.near) return;
+        this.path.setAttribute("d", "M" + this.near.points.map(p => p.join(" ")).join("L")), this.path.setAttribute("stroke", this.near.color);
+        this.value.textContent = `${this.data.name} = ${this.near.text}`;
+        const right = x * scale > b.width / 2;
+        Object.assign(this.value.style, { display: "block", left: right ? "" : x * scale + 14 + "px", right: right ? this.node.clientWidth - x * scale + 14 + "px" : "", top: Math.max(0, y * scale - 24) + "px" });
+      }
+    }
+
+    // stat(): drag its number, and the kernel looks for the input that gives it.
+    const SHOWN = /-?\d[\d,]*\.?\d*(?:[eE][+-]?\d+)?|-?\.\d+/;
+    class Stat extends Widget {
+      constructor() {
+        super();
+        this.addClass("ftlc-stat");
+        [this.label, this.value] = ["ftlc-label", "ftlc-number-text"].map(className => Object.assign(document.createElement("div"), { className }));
+        this.node.append(this.label, this.value);
+        this.value.onmousedown = e => { if (e.button === 0 && !e.ctrlKey && this.number) e.preventDefault(), e.stopPropagation(), startAim(this, e); };
+      }
+      async renderModel(model) {
+        this.data = model.data[STAT];
+        this.number = SHOWN.exec(this.data.value);
+        this.node.toggleAttribute("data-number", !!this.number);
+        this.label.textContent = this.data.label;
+        if (aim?.stat !== this) this.value.textContent = this.data.value;
+      }
+    }
+
+    function startAim(stat, e) {
+      const panel = tracker.find(p => p.node.contains(stat.node)), cell = panel?.content.widgets.find(c => c.node.contains(stat.node));
+      if (!cell || aim || range || !isOurs(panel.sessionContext.session?.kernel)) return;
+      const text = stat.number[0], start = Number(text.replaceAll(",", "")), digits = (text.split(".")[1] ?? "").length;
+      aim = { stat, panel, cell, x: e.clientX, start, source: cell.model.sharedModel.getSource(), outputs: cell.model.outputs.toJSON(), target: start, dirty: false, found: null,
+              which: [...cell.node.querySelectorAll(".ftlc-stat[data-number]")].indexOf(stat.node), scale: Math.abs(start) || 1, value: stat.data.value, text,
+              say: v => v.toLocaleString("en-US", { useGrouping: text.includes(",") || !/\d{4}/.test(text), minimumFractionDigits: digits, maximumFractionDigits: digits }) };
+      stat.addClass("ftlc-aim");
+    }
+
+    function moveAim(e) {
+      const a = aim;
+      a.target = a.start + (e.clientX - a.x) / 200 * a.scale;                                      // 200 pixels double it
+      a.moved ||= Math.abs(e.clientX - a.x) > 2;
+      if (!a.moved) return;
+      a.stat.value.textContent = a.value.replace(a.text, a.say(a.target));
+      a.dirty = true;
+      pumpAim(a);
+    }
+
+    const chars = (text, at) => [...text.slice(0, at)].length;            // Python counts characters, JavaScript counts UTF-16 units
+    const units = (text, at) => [...text].slice(0, at).join("").length;
+
+    async function pumpAim(a) {
+      if (a.running) return a.running;
+      a.running = (async () => {
+        while (a.dirty && a.over !== "undo") {
+          a.dirty = false;
+          const { content, ok } = await request(a.panel, a.cell, { ftlc_seek: { target: a.target, which: a.which } }, a.source).done;
+          if (a.over === "undo" || a.cell.isDisposed) return;
+          if (!ok) { note(a.cell, content.evalue); a.found = null; continue; }
+          const f = content.ftlc;
+          if (f.input === undefined) {
+            const from = units(a.source, f.from), to = units(a.source, f.to);
+            const glue = f.text[0] === "-" && /[-+]/.test(a.source[from - 1] ?? "") ? " " : "";
+            f.source = a.source.slice(0, from) + glue + f.text + a.source.slice(to);
+          }
+          a.found = f;
+          const run = await request(a.panel, a.cell, { ftlc_trial: true, ...(f.input === undefined ? {} : { ftlc_inputs: { [f.input]: Number(f.text) } }) }, f.source ?? a.source).done;
+          if (a.over === "undo" || a.cell.isDisposed) return;
+          if (run.ok) show(a.cell, run.outputs);
+          note(a.cell, `${f.input ?? f.name} = ${f.text}${f.reached ? "" : ", the closest found"} · ${f.runs + 1} runs`);
+        }
+      })().catch(e => console.warn("ftlc-kernel:", e)).finally(() => { a.running = null; });
+      return a.running;
+    }
+
+    async function endAim(how) {
+      const a = aim;
+      if (!a || a.over) return;
+      a.over = how;
+      if (how !== "undo" && a.moved) await pumpAim(a);
+      aim = null;
+      a.stat.removeClass("ftlc-aim");
+      if (a.cell.isDisposed) return;
+      if (how === "undo" || !a.moved || !a.found || a.cell.model.sharedModel.getSource() !== a.source) {
+        if (a.moved) show(a.cell, a.outputs), a.stat.value.textContent = a.stat.data.value;
+        if (how === "undo") note(a.cell, "");
+      } else if (a.found.source !== undefined) await setAndRun(a.panel, a.cell, a.found.source);
+      else {
+        const { content, outputs, ok } = await request(a.panel, a.cell, { ftlc_inputs: { [a.found.input]: Number(a.found.text) } }).done;
+        if (a.cell.isDisposed) return;
+        show(a.cell, outputs, true);
+        if (ok) count(a.cell, content);
+      }
+      drain(a.panel);
+    }
+
+    async function setAndRun(panel, cell, source) {
+      stateOf(panel).seen.set(cell.model.id, source);                                              // it runs here, not as typing
+      const old = cell.model.sharedModel.getSource();
+      let from = 0, end = 0;                                                                       // only the part that differs, so that the cursor and undo stay right
+      while (from < Math.min(old.length, source.length) && old[from] === source[from]) from++;
+      while (end < Math.min(old.length, source.length) - from && old[old.length - 1 - end] === source[source.length - 1 - end]) end++;
+      cell.model.sharedModel.updateSource(from, old.length - end, source.slice(from, source.length - end));
+      const area = cell.outputArea.node.style;
+      area.minHeight = cell.outputArea.node.offsetHeight + "px";
+      await CodeCell.execute(cell, panel.sessionContext).catch(() => {});
+      requestAnimationFrame(() => { area.minHeight = ""; });
+    }
+
+    // Right-click a number: the cell runs for a whole range of values.
+    function openRange(t, e) {
+      const { from, to } = t.number, source = t.cell.model.sharedModel.getSource();
+      const box = document.createElement("form");
+      box.className = "ftlc-range";
+      box.innerHTML = `<b></b><input name="lo" aria-label="from"> to <input name="hi" aria-label="to"><button class="jp-mod-styled jp-mod-accept">Try</button><span></span>`;
+      const at = t.view.coordsAtPos(to, -1);
+      document.body.append(box);
+      Object.assign(box.style, { left: Math.min(at.right + 12, innerWidth - 420) + "px", top: Math.max(4, at.top - 44) + "px" });
+      range = { ...t, source, from, to, box, outputs: t.cell.model.outputs.toJSON() };
+      highlight(null);
+      box.onsubmit = e => { e.preventDefault(); tryRange(range, box.lo.value, box.hi.value); };
+      tryRange(range);
+    }
+
+    async function tryRange(r, lo, hi) {
+      const say = r.box.querySelector("span"), mine = r.turn = (r.turn ?? 0) + 1;
+      const ends = {};
+      for (const [k, v] of [["lo", lo], ["hi", hi]]) if (v !== undefined) {
+        if (v.trim() === "" || !isFinite(Number(v))) return void (say.textContent = "the ends have to be numbers");
+        ends[k] = Number(v);
+      }
+      say.textContent = "running";
+      const good = () => range === r && r.turn === mine && !r.cell.isDisposed;
+      const want = { from: chars(r.source, r.from), to: chars(r.source, r.to), ...ends };
+      const { content, outputs, ok } = await request(r.panel, r.cell, { ftlc_sweep: want }, r.source, draft => { if (good()) show(r.cell, draft); }).done;
+      if (!good()) return;
+      if (!ok) return void (say.textContent = content.evalue?.split("\n")[0] ?? "stopped");
+      const f = content.ftlc;
+      r.box.querySelector("b").textContent = f.name;
+      if (lo === undefined) r.box.lo.value = f.lo, r.box.hi.value = f.hi;
+      say.textContent = `${f.runs} runs, ${f.ms} ms${f.failed ? `, ${f.failed} failed` : ""}${f.runs < f.planned ? `, stopped before the last ${f.planned - f.runs}` : ""}`;
+      show(r.cell, outputs);
+    }
+
+    function closeRange(restore) {
+      const r = range;
+      if (!r) return;
+      range = null;
+      r.box.remove();
+      if (restore && !r.cell.isDisposed) show(r.cell, r.outputs);
+      drain(r.panel);
+    }
+
+    function pick(node, text) {
+      const r = range;
+      if (!r || !r.cell.node.contains(node)) return;
+      closeRange(false);
+      const glue = text[0] === "-" && /[-+]/.test(r.source[r.from - 1] ?? "") ? " " : "";
+      setAndRun(r.panel, r.cell, r.source.slice(0, r.from) + glue + text + r.source.slice(r.to));
+    }
+
+    const factories = [[SLIDER, Slider], [PLOT, Plot], [STAT, Stat], [FAMILY, Family]].map(([mime, Kind]) => ({ safe: true, mimeTypes: [mime], createRenderer: () => new Kind() }));
     const draws = registry => factories.forEach(f => registry.addFactory(f, -1));
     draws(rendermime);
 
@@ -399,7 +614,16 @@
       }
     }
 
+    document.addEventListener("contextmenu", e => {
+      if (e.shiftKey || drag || aim) return;
+      const t = target(e);
+      if (!t) return;
+      e.preventDefault(), e.stopPropagation();
+      closeRange(true), openRange(t, e);
+    }, true);
+
     document.addEventListener("mousedown", e => {
+      if (range && !range.box.contains(e.target) && !range.cell.outputArea.node.contains(e.target)) closeRange(true);
       if (e.button !== 0 || e.detail > 1 || e.shiftKey || e.ctrlKey || e.metaKey || drag) return;
       const t = target(e);
       if (!t) return;
@@ -412,6 +636,7 @@
     }, true);
 
     document.addEventListener("mousemove", e => {
+      if (aim && !aim.over) return e.preventDefault(), e.stopPropagation(), e.buttons ? moveAim(e) : endAim("keep");
       const d = drag;
       if (!d) {
         if (e.buttons) return;
@@ -434,9 +659,11 @@
     }, true);
 
     document.addEventListener("mouseup", e => {
+      if (aim) e.preventDefault(), e.stopPropagation(), endAim("keep");
       if (drag) e.preventDefault(), e.stopPropagation(), finish("keep");
     }, true);
     document.addEventListener("keydown", e => {
+      if (e.key === "Escape" && (range || aim)) e.preventDefault(), e.stopPropagation(), aim ? endAim("undo") : closeRange(true);
       if (drag && e.key === "Escape") e.preventDefault(), e.stopPropagation(), finish("undo");
     }, true);
     document.addEventListener("scroll", () => (drag ? place(drag) : highlight(null)), true);

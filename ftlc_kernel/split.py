@@ -83,9 +83,10 @@ def idents(src: str) -> frozenset:
 
 
 class Splitter:
-    def __init__(self, src: str, templates=()):
+    def __init__(self, src: str, templates=(), variables=()):
         self.src, self.t, self.i, self.items = src, [], 0, []
         self.templates = set(templates)
+        self.variables = set(variables)              # of earlier cells
         self.pre, self.branches = [], []
         self.t = lex(self._cut_preprocessor(src))
 
@@ -292,7 +293,14 @@ class Splitter:
                 self.add("stmt", a, e)
                 return e
             return self.plain(a)
+        # `x * x` multiplies if x is a variable, and declares a pointer if it is a type.
+        if self.s(i + 1) in ("*", "&", "&&") and self.k(i) == "id" and self._variable(s): return self.plain(a)
         return self.structor(a, i) or self.declaration(a, i) or self.plain(a)
+
+    def _variable(self, name):
+        for it in reversed(self.items):
+            if name in it.var.get("names", [it.name]): return it.kind in ("var", "bind")
+        return name in self.variables
 
     def structor(self, a, i):
         """S::S(...) or S::~S() defined outside the class."""
@@ -509,5 +517,5 @@ class Splitter:
         return end
 
 
-def split(src: str, templates=()) -> list[Item]:
-    return Splitter(src, templates).run()
+def split(src: str, templates=(), variables=()) -> list[Item]:
+    return Splitter(src, templates, variables).run()

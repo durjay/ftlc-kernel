@@ -114,6 +114,7 @@ class Session:
         self.uses: dict[str, set] = {}                 # the names each cell needs from others
         self.ran: dict[str, int] = {}                  # when each cell last ran for good
         self.runs = 0
+        self.epoch = getattr(self, "epoch", 0) + 1       # changes when the session may have, see explore.seek
         self.maker: dict[str, str] = {}                # which cell made an SQL table
         self.known = dict(short.HELPERS)               # names that need no std:: or include, see names.py
         self.numbers.unlink(missing_ok=True)
@@ -358,6 +359,7 @@ class Session:
         self.at = {**self.inputs.get(cell_id, {}), **{str(k): float(v) for k, v in (inputs or {}).items()}}
         if cell_id and self.at and not trial: self.inputs[cell_id] = self.at
         self.auto = auto
+        self.epoch += not trial
         try:
             if m := languages.MAGIC.match(code): r = self._other_language(m, code[m.end():], on_output, show, rich, cell_id, trial)
             else: r = self._execute(code, on_output, show, cell_id, keep, trial)
@@ -552,7 +554,7 @@ class Session:
         """The items of a cell, numbered."""
         templates = {e.item.name for e in self.entries if e.item.text.startswith("template")}
         body, called = [], False
-        for it in split(code, templates):
+        for it in split(code, templates, self._variables()):
             e = Entry(it, 0, cell, 0, 0, owner)
             e.src = code
             e.line, e.col = self._pos(e, it.at)
@@ -899,9 +901,11 @@ class Session:
             names.remove(stale.group(1))
         return out
 
+    def _variables(self) -> set: return {n for e in self.entries if e.item.kind in ("var", "bind") for n in e.item.var.get("names", [e.item.name])}
+
     def is_complete(self, code: str) -> str:
         if languages.MAGIC.match(code): return "complete"
-        try: split(code)
+        try: split(code, (), self._variables())
         except Incomplete: return "incomplete"
         return "complete"
 
