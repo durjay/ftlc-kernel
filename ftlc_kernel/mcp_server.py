@@ -1,6 +1,6 @@
 """The MCP server: one C++ session as tools for an agent, over stdin and stdout (`ftlc-kernel mcp`)."""
 from __future__ import annotations
-import base64, os, signal, subprocess, threading
+import base64, os, signal, threading
 from contextlib import asynccontextmanager
 import anyio
 from mcp.server import MCPServer
@@ -55,7 +55,8 @@ def report(code: str, r: Result) -> str:
     if r.fixed_code: out.append(f"suggested fix (not applied):\n{r.fixed_code}")
     out += [f"warning: {w}" for w in r.warnings]
     if r.defined: out.append("defined: " + ", ".join(r.defined))
-    if r.not_kept: out.append("not kept after this call: " + ", ".join(r.not_kept))
+    if r.not_kept: out.append("not kept after this call: " + ", ".join(r.not_kept) + " (with this FTLC, values that hold objects with virtual "
+                               "functions, function pointers, std::function, std::shared_ptr or std::any last for one call; make them in the call that uses them, or keep plain data)")
     return "\n".join(out)
 
 
@@ -77,7 +78,7 @@ class Server:
             try:
                 if self.session is None: self.session = Session()
                 work(self.session)
-            except (OSError, RuntimeError, subprocess.CalledProcessError) as e: failed = e
+            except Exception as e: failed = e
             finally: done.set()
 
         async def stop():
@@ -99,6 +100,7 @@ class Server:
             tg.start_soon(watch)
             await anyio.to_thread.run_sync(job)
             tg.cancel_scope.cancel()
+        if failed and self.session: raise ToolError(f"error in ftlc-kernel itself, not in the code: {failed!r}")
         if failed: raise ToolError(f"the C++ session does not work: {failed}. It needs FTLC (https://rysana.com/ftlc; the FTLC variable can name the program) and a C compiler, cc")
         return late
 

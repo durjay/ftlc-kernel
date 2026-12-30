@@ -155,13 +155,13 @@ class Session:
         def visit(e):
             if id(e) in state: return
             state[id(e)] = 1
-            for d in sorted((d for n in e.item.ids for d in by_name.get(n, ()) if d.item.key != e.item.key and d.since < e.seq), key=lambda d: d.seq): visit(d)
+            for d in sorted((d for n in e.item.needs for d in by_name.get(n, ()) if d.item.key != e.item.key and d.since < e.seq), key=lambda d: d.seq): visit(d)
             out.append(e)
         for e in entries: visit(e)
         return out
 
     @staticmethod
-    def _place(old: list[Entry], body: list[Entry]) -> tuple[list[Entry], list[Entry]]:
+    def _place(old: list[Entry], body: list[Entry], past: bool = False) -> tuple[list[Entry], list[Entry]]:
         """Where a cell redefines a name, what the session has that uses the name moves to just after the new definition."""
         at = {}
         for k, e in enumerate(body):
@@ -173,7 +173,11 @@ class Session:
             moved = False
             for o in old:
                 if o.item.kind == "pre": continue
-                k = max((at[n][0] for n in o.item.ids if n in at and at[n][1] < o.seq and n not in o.item.var.get("names", [o.item.name])), default=-1)
+                mine = set(o.item.var.get("names", [o.item.name])) - {""}
+                # Not past what uses it, as in f() { int c; } with a new c = f(): one of the two shared names is a local one.
+                # Names do not tell which, so if the cell does not compile, the other order (`past`) is tried.
+                user = len(body) if past else next((k for k, e in enumerate(body) if mine & e.item.needs), len(body))
+                k = max((at[n][0] for n in o.item.needs if n in at and at[n][0] < user and at[n][1] < o.seq and n not in mine), default=-1)
                 if k > spot.get(id(o), -1):
                     spot[id(o)] = k
                     moved = True
@@ -341,7 +345,9 @@ class Session:
             on = o.item.var.get("names", [o.item.name])
             for e in body:
                 if any(n and n in on for n in e.item.var.get("names", [e.item.name])): e.since = min(e.since, o.since)
-            if shadow or mine or any(n in names and (o.item.kind in ("var", "bind") or names[n].item.kind in ("var", "bind")) for n in on if n):
+            # A namespace may be continued in another cell. One that defines all of an older one again replaces it.
+            again = o.item.var.get("inner") and any(e.item.name == o.item.name and o.item.var["inner"] <= e.item.var.get("inner", frozenset()) for e in body)
+            if shadow or mine or again or any(n in names and (o.item.kind in ("var", "bind") or names[n].item.kind in ("var", "bind")) for n in on if n):
                 continue
             old.append(o)
         return old
@@ -362,9 +368,13 @@ class Session:
         t1, kept = time.perf_counter(), self.kept_code
         numbers = self.numbers.read_text() if self.stable and self.numbers.exists() else ""
         while True:
-            before, steps = self._place(self._order(self._visible(old, body, kept)), body)
-            src, where = self._program(before, steps, {id(e) for e in body}, kept)
+            seen, new = self._order(self._visible(old, body, kept)), {id(e) for e in body}
+            src, where = self._program(*self._place(seen, body), new, kept)
             ok = self._compile(src, where, cell, code, res)
+            if not ok and not self.interrupted:
+                src2, where2 = self._program(*self._place(seen, body, past=True), new, kept)
+                other = Result(cell=cell)
+                if src2 != src and self._compile(src2, where2, cell, code, other): ok, res = True, other
             if ok or self.interrupted: break
             # Kept code may no longer compile after a redefinition. It goes; a value that still needs it cannot be called.
             errors = [d for d in res.diagnostics if d["severity"] == "error"]
@@ -475,6 +485,7 @@ class Session:
             mine = d.get("file") == cell
             if d["severity"] != "error" and not mine: continue
             for f in d.get("fixits", []):
+                if "line" not in f: continue                     # one about the whole file
                 spot = where.get(f["line"]) if f.get("file") == str(path) else None
                 f["file"], f["line"] = spot if spot else (f.get("file"), f["line"])
                 if spot and spot[0] == cell and f.get("applies") and f.get("edit") == "replace-span": edits.append(f)

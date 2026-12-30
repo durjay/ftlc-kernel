@@ -51,6 +51,10 @@ class Item:
     key: str = ""        # items with equal keys replace each other
     var: dict = field(default_factory=dict)
     ids: frozenset = frozenset()
+    local: frozenset = frozenset()    # of those, names a function declares for itself: no reason to come after another item
+
+    @property
+    def needs(self): return self.ids - self.local
 
 
 class Incomplete(Exception):
@@ -82,40 +86,59 @@ class Splitter:
     def __init__(self, src: str, templates=()):
         self.src, self.t, self.i, self.items = src, [], 0, []
         self.templates = set(templates)
-        self.pre = []
+        self.pre, self.branches = [], []
         self.t = lex(self._cut_preprocessor(src))
 
     # Preprocessor lines come out first (blanked in place, so offsets stay valid); #if ... #endif is one item.
+    # Inside brackets they belong to the item around them: its text has them, and of an #if its first branch is read.
     def _cut_preprocessor(self, src: str) -> str:
-        out, depth, start = list(src), 0, 0
+        out, nest, start, seen, open_ = list(src), [], 0, 0, 0
+
+        def blank(a, b):
+            for k in range(a, b):
+                if out[k] != "\n": out[k] = " "
         spans = [(m.start(), m.end()) for m in TOKEN.finditer(src) if m.lastgroup in ("com", "str", "raw", "d") and "\n" in m.group()]
         for m in re.finditer(r'^[ \t]*#(?:[^\n\\]|\\.|\\\n)*', src, re.M):
             if any(a < m.start() < b for a, b in spans):
                 continue
             word = re.match(r'\s*#\s*(\w*)', m.group()).group(1)
+            if not nest:
+                for t in lex("".join(out[seen:m.start()])):
+                    if t.kind == "op": open_ += (t.s in OPEN) - (t.s in CLOSE)
+                seen = m.end()
+            inside = open_ > 0
             if word in ("if", "ifdef", "ifndef"):
-                if not depth:
-                    start = m.start()
-                depth += 1
-                continue
-            if word == "endif":
-                depth -= 1
-                if depth:
-                    continue
-                a, b = start, m.end()
-            elif depth:
-                continue
-            else:
-                a, b = m.start(), m.end()
-            text = src[a:b]
-            d = re.match(r'\s*#\s*define\s+(\w+)', text)
-            self.pre.append(Item("pre", text, a, d.group(1) if d else "", "#" + (d.group(1) if d else " ".join(text.split()))))
-            for k in range(a, b):
-                if out[k] != "\n":
-                    out[k] = " "
-        if depth > 0:
+                if not nest: start = m.start()
+                nest.append(None)                    # later: where its second branch starts
+            elif word in ("else", "elif", "elifdef", "elifndef") and nest:
+                if nest[-1] is None: nest[-1] = m.start()
+            elif word == "endif" and nest:
+                second = nest.pop()
+                if inside and second is not None: blank(second, m.start())
+                if not nest and inside:
+                    for t in lex("".join(out[start:m.start()])):     # what its first branch opens stays open
+                        if t.kind == "op": open_ += (t.s in OPEN) - (t.s in CLOSE)
+                    seen = m.end()
+                elif not nest:
+                    self._region(src, start, m.end(), second)
+                    blank(start, m.end())
+                    seen = m.end()
+            elif not nest and not inside:
+                text = src[m.start():m.end()]
+                d = re.match(r'\s*#\s*define\s+(\w+)', text)
+                self.pre.append(Item("pre", text, m.start(), d.group(1) if d else "", "#" + (d.group(1) if d else " ".join(text.split()))))
+            if inside or not nest: blank(m.start(), m.end())
+        if nest:
             raise Incomplete("#if")
         return "".join(out)
+
+    def _region(self, src, a, b, second):
+        """A top-level #if ... #endif: a declaration, unless its first branch has only statements."""
+        first = re.sub(r'^[ \t]*#(?:[^\n\\]|\\.|\\\n)*', "", src[a:b if second is None else second], flags=re.M)
+        try: kinds = {i.kind for i in Splitter(first, self.templates).run()}
+        except Incomplete: kinds = set()
+        if kinds and kinds <= {"stmt", "expr"}: self.branches.append(Item("stmt", src[a:b], a, ids=idents(src[a:b])))
+        else: self.pre.append(Item("pre", src[a:b], a, "", "#" + " ".join(src[a:b].split())))
 
     def s(self, i): return self.t[i].s if i < len(self.t) else ""
     def k(self, i): return self.t[i].kind if i < len(self.t) else ""
@@ -194,7 +217,17 @@ class Splitter:
 
     def add(self, kind, a, b, **kw):
         text = self.cut(a, b)
-        self.items.append(Item(kind, text, self.t[a].at, ids=frozenset(t.s for t in self.t[a:b] if t.kind == "id"), **kw))
+        ids = idents(text) if "#" in text else frozenset(t.s for t in self.t[a:b] if t.kind == "id")
+        local = frozenset(self.s(k) for k in range(a + 1, b) if self._declares(k)) if kind == "func" else frozenset()
+        self.items.append(Item(kind, text, self.t[a].at, ids=ids, local=local, **kw))
+
+    def _declares(self, k: int) -> bool:
+        """Is token k the name in `int x`, `T x` or `auto& x`?"""
+        if self.k(k) != "id" or self.s(k + 1) not in ("=", ";", "{", "(", ",", ")", ":", "["): return False
+        p = k - 1
+        while self.s(p) in ("&", "*", "&&", "const"): p -= 1
+        type_ = self.s(p) in BUILTIN or self.s(p) == "auto"
+        return type_ or p == k - 1 and self.k(p) == "id" and self.s(p) not in CONTROL | SPEC
 
     def run(self) -> list[Item]:
         for p in self.pre:
@@ -204,7 +237,7 @@ class Splitter:
                 self.i += 1
                 continue
             self.i = self.item(self.i)
-        return self.pre + self.items
+        return self.pre + sorted(self.items + self.branches, key=lambda i: i.at)
 
     def item(self, i: int) -> int:
         a, s = i, self.s(i)
@@ -217,12 +250,21 @@ class Splitter:
             name = self.s(i + 1) if s == "using" and self.s(i + 2) == "=" else ""
             if s == "typedef":
                 name = next((t.s for t in reversed(self.t[i:e]) if t.kind == "id"), "")
+            if s == "using" and not name and self.s(i + 1) != "namespace" and self.k(e - 2) == "id":     # using a::b;
+                self.add("decl", a, e, name=self.s(e - 2), key=" ".join(self.cut(a, e).split()))
+                return e
             self.add("decl", a, e, name=name, key="type " + name if name else " ".join(self.cut(a, e).split()))
             return e
         if s == "namespace":
             b = self.until(i, ("{", ";"))
             e = b + 1 if self.s(b) == ";" else self.close(b)
-            self.add("decl", a, e, name=self.s(i + 1) if self.k(i + 1) == "id" else "", key=" ".join(self.cut(a, e).split()))
+            inner = own = frozenset()
+            if self.s(b) == "{" and b == i + 2:
+                try: parts = Splitter(self.src[self.t[b].end:self.t[e - 1].at], self.templates).run()
+                except Incomplete: parts = []
+                inner, own = frozenset(x.key or x.text for x in parts), frozenset(x.name for x in parts)
+            self.add("decl", a, e, name=self.s(i + 1) if self.k(i + 1) == "id" else "", key=" ".join(self.cut(a, e).split()), var=dict(inner=inner))
+            self.items[-1].ids -= own                    # it does not depend on what it defines
             return e
         if s == "extern" and self.k(i + 1) == "str":
             e = self.close(i + 2) if self.s(i + 2) == "{" else self.semi(i)
@@ -273,7 +315,7 @@ class Splitter:
     def template(self, a, i):
         j = i + 1
         while self.s(j) == "<" or self.s(j) == "template":
-            j = j + 1 if self.s(j) == "template" else self.angle(j)
+            j = j + 1 if self.s(j) == "template" else self.parameters(j)
             if j < 0: return self.plain(a)
         b = self.until(j, ("{", ";"))
         # `requires requires { ... }` bodies come before the real one
@@ -297,6 +339,21 @@ class Splitter:
         sig = " ".join(self.cut(a, b).split())
         self.add("func", a, e, name=name, key="template " + sig)
         return e
+
+    def parameters(self, i: int) -> int:
+        """Index after the parameter list of a template that starts at i, or -1. Unlike in angle(), '=' may stand there."""
+        depth = 0
+        while i < len(self.t):
+            s = self.s(i)
+            if self.k(i) == "op":
+                if s in OPEN:
+                    i = self.close(i)
+                    continue
+                if s in (";", "}"): return -1
+                depth += (s == "<") - s.count(">") * (s in (">", ">=", ">>="))
+                if depth <= 0: return i + 1
+            i += 1
+        return -1
 
     def _requires_before(self, j, b):
         return self.s(b - 1) == "requires" or any(self.s(k) == "requires" and self.s(k + 1) == "(" and self.close(k + 1) == b for k in range(j, b))

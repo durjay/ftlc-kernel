@@ -315,3 +315,44 @@ def test_plain_cells_keep_no_code(y):
     y("std::vector<int> v{1, 2}; int a = 1;"); y("v.push_back(a); for (int i = 0; i < 3; ++i) a += i;"); y("v")
     y("#include <map>\nstd::map<int, double> m{{1, 2}}; std::cout << m[1];"); y("std::string s = \"x\"; s += std::to_string(a);")
     assert not y.s.kept_code
+
+
+def test_preprocessor_inside_an_item(y):
+    assert y("int f() {\n#ifdef NOPE\n  return 1;\n#else\n  return 2;\n#endif\n}\nf()") == "2"
+    assert y("int g(int x) {\n#define TWICE 2\n  if (x) {\n#if TWICE == 2\n    return TWICE; }\n#else\n    return 9; }\n#endif\n  return 0;\n}\ng(1)") == "2"
+    assert y("struct Q {\n#if 1\n  int a = 3;\n#endif\n  int b = 4;\n};\nQ q; q.a + q.b") == "7"
+    assert y("int only_there() { return 5; }\nint h() {\n#if 0\n  return 1;\n#else\n  return only_there();\n#endif\n}\nh()") == "5"
+    assert y("{\n#ifdef __cplusplus\n  std::cout << 1;\n#endif\n}") == "1"
+
+
+def test_statements_between_if_and_endif(y):
+    y("int z = 1;\n#ifdef __cplusplus\nz = 5;\n#else\nz = 6;\n#endif\nz *= 2;")
+    assert y("z") == "10"
+    assert y("#ifdef __cplusplus\nint only() { return 3; }\n#endif\nonly()") == "3" and y("only() + z") == "13"
+
+
+def test_template_defaults(y):
+    y("#include <list>\n#include <unordered_map>\ntemplate <class K, class H = std::hash<K>, int N = (3 > 2), class L = std::list<std::pair<K, int>>> class T { public: H h; L l; int n = N; };")
+    assert y("T<int>{}.n") == "1"
+    assert y("template <class A, class B = std::vector<A>>\nauto make(A a) { return B{a}; }\nmake(4)") == "[4]"
+
+
+def test_a_namespace_defined_again(y):
+    y("namespace n { struct S { int a = 1; }; int f() { return S{}.a; } }\nusing n::S;\nint use() { return S{}.a + n::f(); }")
+    y("namespace n { int more() { return 7; } }")
+    assert y("use() + n::more()") == "9"
+    y("namespace n { struct S { int a = 10; }; int f() { return S{}.a; } int g() { return 3; } }\nusing n::S;")
+    assert y("use() + n::more() + n::g()") == "30"
+
+
+def test_fix_without_a_line(y):
+    y("std::println(\"{}\", 1);\nint k = nope;", "compile_error")
+
+
+def test_a_local_name_is_no_dependency(y):
+    y("int c = 1;")
+    y("int f() { int c = 5; return c; }")
+    y("auto c = f();")
+    assert y("c") == "5"
+    y("int f() { int c = 6; return c; }")          # the other way round: c needs the new f
+    assert y("c + f()") == "11"
