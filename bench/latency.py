@@ -32,6 +32,11 @@ show("kernel, 'a += 1; a'", t)
 t = []
 for i in range(20): b = time.perf_counter(); s.execute(f"a.oops{i}();"); t.append((time.perf_counter() - b) * 1e3)
 show("kernel, time to a compile error", t)
+s.execute("#include <map>\nstruct P { int x; std::string label; int get() const { return x; } }; std::map<int, P> m;")
+for code in ("m.", "m.begin()->second.", "for (auto& [k, p] : m) p."):
+    t = []
+    for i in range(20): b = time.perf_counter(); assert s.members(code, len(code))[1]; t.append((time.perf_counter() - b) * 1e3)
+    show(f"Tab after '{code}'", t)
 s.close()
 with tempfile.TemporaryDirectory() as d:
     t = []

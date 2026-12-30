@@ -7,6 +7,7 @@ import codecs, hashlib, json, os, re, select, shutil, signal, socket, subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
+from .complete import NOT_MEMBERS, STD, place, receiver
 from .split import Incomplete, Item, idents, split
 
 HERE = Path(__file__).parent
@@ -300,20 +301,12 @@ class Session:
         finally:
             if main: signal.signal(signal.SIGINT, before if before is not None else signal.default_int_handler)
 
-    def _execute(self, code, on_output, on_display, cell_id, keep) -> Result:
-        t0 = time.perf_counter()
-        res = Result()
-        self.count += 1
-        cell = res.cell = f"In[{self.count}]"
+    def _read(self, code: str, cell: str, owner: str) -> list[Entry]:
+        """The items of a cell, numbered."""
         templates = {e.item.name for e in self.entries if e.item.text.startswith("template")}
-        try:
-            items = split(code, templates)
-        except Incomplete as x:
-            res.status, res.error = "incomplete", dict(name="IncompleteCode", message=f"the cell ends inside a {x}" if str(x) != ";" else "expected ';' at the end of the cell")
-            return res
         body, called = [], False
-        for it in items:
-            e = Entry(it, 0, cell, 0, 0, cell_id or cell)
+        for it in split(code, templates):
+            e = Entry(it, 0, cell, 0, 0, owner)
             e.src = code
             e.line, e.col = self._pos(e, it.at)
             if it.kind == "func" and it.name == "main":     # a pasted whole program: run it, keep the rest
@@ -332,9 +325,11 @@ class Session:
             e.src = ""
             it.text = f'static char __ja[] = "a.out"; static char* __jargv[] = {{__ja, nullptr}}; if (int r = jup_main{args}) throw std::runtime_error("main returned " + std::to_string(r));'
             body.append(e)
+        return body
 
-        # What stays of the session once this cell's definitions replace older ones
-        keys, owner, names = {}, cell_id or cell, {}
+    def _others(self, body: list[Entry], owner: str) -> list[Entry]:
+        """What stays of the session once this cell's definitions replace older ones."""
+        keys, names = {}, {}
         for e in body:
             if e.item.key and e.item.kind != "bind": keys[e.item.key] = e
             for n in e.item.var.get("names", [e.item.name]):
@@ -349,6 +344,20 @@ class Session:
             if shadow or mine or any(n in names and (o.item.kind in ("var", "bind") or names[n].item.kind in ("var", "bind")) for n in on if n):
                 continue
             old.append(o)
+        return old
+
+    def _execute(self, code, on_output, on_display, cell_id, keep) -> Result:
+        t0 = time.perf_counter()
+        res = Result()
+        self.count += 1
+        cell = res.cell = f"In[{self.count}]"
+        try:
+            body = self._read(code, cell, cell_id or cell)
+        except Incomplete as x:
+            res.status, res.error = "incomplete", dict(name="IncompleteCode", message=f"the cell ends inside a {x}" if str(x) != ";" else "expected ';' at the end of the cell")
+            return res
+        owner = cell_id or cell
+        old = self._others(body, owner)
         # Duplicate declarations inside one cell stay: the compiler reports them.
         t1, kept = time.perf_counter(), self.kept_code
         numbers = self.numbers.read_text() if self.stable and self.numbers.exists() else ""
@@ -554,6 +563,49 @@ class Session:
     # ---- for front ends
     def names(self) -> list[str]:
         return sorted({n for e in self.entries for n in e.item.var.get("names", [e.item.name]) if n})
+
+    def members(self, code: str, pos: int) -> tuple[int, list[str]] | None:
+        """Completions after `expr.` or `expr->` at the cursor: where the name starts, and the members FTLC accepts there.
+        None if the cursor is not after one; an empty list if FTLC cannot tell. Runs nothing and changes nothing."""
+        found = receiver(code, pos)
+        if not found: return None
+        before, expr, dot, at = found
+        head, tail = place(code, before)
+        words = set(STD) | idents(code[:at] + "\n" + code[pos:])
+        for e in self.entries: words |= e.item.ids
+        includes = "\n".join(e.item.text for e in self.entries if e.item.kind == "pre") + "\n" + "\n".join(re.findall(r"^[ \t]*#[ \t]*include.*", code, re.M))
+        path = self.dir / "complete.cpp"
+
+        def ftlc(src, *args):
+            path.write_text(src)
+            return subprocess.run([self.ftlc, *self.flags, *args, "-I", str(HERE), str(path)], capture_output=True, text=True, errors="replace", timeout=2)
+        seq, slots = self.seq, self.slots
+        try:
+            if re.search(r'#\s*include\s*(?:"|<[^>]*[./])', includes): words |= idents(ftlc(includes, "-E", "-P").stdout)
+            # A macro would be replaced before FTLC sees the question.
+            skip = NOT_MEMBERS | set(re.findall(r"#[ \t]*define[ \t]+(\w+)", "\n".join([code, *(e.item.text for e in self.entries if e.item.kind == "pre")])))
+            names = sorted(w for w in words if w.startswith(code[at:pos]) and w not in skip and not w.startswith("__"))
+            # The last question must be refused. If it is not, FTLC stopped early or the type is not known yet (T in a template).
+            asked = [*names, "jup_no_such_member"]
+            first = head.count("\n") + 2
+            cell = "completion"
+            # A reference of its own: after an error, FTLC says nothing more about names it could not look up.
+            body = self._read(head + f"{{ auto&& jup_r = {expr};\n" + "\n".join(f"jup_r{dot}{n}();" for n in asked) + "\n}" + tail, cell, cell)
+            old = self._others(body, cell)
+            before, steps = self._place(self._order(self._visible(old, body)), body)
+            src, _ = self._program(before, steps, {id(e) for e in body})
+            out = ftlc(src, "-fsyntax-only", "-w", "-ferror-limit=0", "--diagnostics-format=json").stderr
+        except (Incomplete, subprocess.TimeoutExpired): return at, []
+        finally: self.seq, self.slots = seq, slots
+        refused, own = set(), ""
+        for line in out.splitlines():
+            try: d = json.loads(line)
+            except ValueError: continue
+            if not isinstance(d, dict) or d.get("file") != cell or not 0 <= d.get("line", 0) - first < len(asked): continue
+            n = asked[d["line"] - first]
+            if re.match(rf"no member (function )?named '{n}' in |'{n}' is a (private|protected) member ", d["message"]): refused.add(n)
+            if n == asked[-1] and (m := re.search(r" in '([\w:]+)", d["message"])): own = m.group(1).split("::")[-1]    # the constructor
+        return at, [n for n in names if n not in refused and n != own] if asked[-1] in refused else []
 
     def inspect_state(self) -> dict[str, str]:
         """Every live variable's value, as ftl::debug prints it."""

@@ -26,6 +26,9 @@ def test_execute(kc):
     r, m = run(kc, 'std::vector<int> v{1, 2}; std::cout << "hi\\n"; jup::svg("<svg/>"); v')
     kinds = {k: c for k, c in m}
     assert r["status"] == "ok" and r["ftlc"]["defined"] == ["v"]
+    got = kc.complete("int n = v.pus", reply=True, timeout=10)["content"]
+    assert got["matches"] == ["push_back"] and (got["cursor_start"], got["cursor_end"]) == (10, 13)
+    assert kc.complete("std::v", reply=True, timeout=10)["content"]["matches"] == []
     assert kinds["stream"]["text"] == "hi\n" and kinds["display_data"]["data"] == {"image/svg+xml": "<svg/>"}
     assert kinds["execute_result"]["data"]["text/plain"] == "[1, 2]"
 

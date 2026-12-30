@@ -21,6 +21,7 @@ Starting a new binary instead of loading it would add about 100 ms per cell on m
 | `engine.py` | The session: finds what a cell needs, generates its program, compiles it, runs it, keeps the result |
 | `prelude.hpp` | Included in each cell: variable slots, heap, display functions, type checks |
 | `runner.c`, `runner_macos.h`, `runner_linux.h` | The live process and the loaders |
+| `complete.py` | Member completion: finds the expression before the cursor and where to ask about it |
 | `kernel.py`, `__main__.py` | Jupyter kernel; JSON-lines interface for agents |
 
 ## Cells
@@ -45,6 +46,18 @@ Starting a new binary instead of loading it would add about 100 ms per cell on m
 - **Old programs stay mapped**, so pointers to literals and running threads stay valid.
 - **Rollback.** The runner forks before each cell. After a success the child is the session; after a crash or interrupt the parent
   goes on. `fork` copies only one thread, so a session with live threads runs without this protection.
+
+## Completion
+
+FTLC has no completion mode, but it reports every unknown member of a program in one run. After `expr.` or `expr->`, the engine asks about
+a few hundred names at once (`r.push_back(); r.zip(); ...`) with `-fsyntax-only`; those FTLC does not reject are the members. Nothing runs.
+This takes about 10 ms.
+
+- The names come from the session, the cell, included headers and a list for the standard library, which FTLC has built in.
+- The question stands where the cursor is, so local variables, parameters and `this` work. Text after the cursor only adds names.
+- A name that cannot exist is asked last. If FTLC does not reject it, it stopped early, and nothing is offered.
+- Nothing is offered for a type that depends on a template parameter, or after `::`.
+- Inside a lambda private members show too, because FTLC accepts them there.
 
 ## Values that hold code
 

@@ -91,11 +91,12 @@ class FtlcKernel(Kernel):
         return ok
 
     def do_complete(self, code, cursor_pos):
-        """Names of the session only; member completion needs compiler support."""
+        """Members after `.` and `->`, otherwise the names of the session."""
         a = cursor_pos
         while a and (code[a - 1].isalnum() or code[a - 1] == "_"): a -= 1
-        word = code[a:cursor_pos]
-        hits = [n for n in self.session_cpp.names() if n.startswith(word)]
+        if (found := self.session_cpp.members(code, cursor_pos)) is not None: a, hits = found
+        elif code[:a].rstrip().endswith("::"): hits = []         # a scope's names are not the session's
+        else: hits = [n for n in self.session_cpp.names() if n.startswith(code[a:cursor_pos])]
         return dict(matches=hits, cursor_start=a, cursor_end=cursor_pos, metadata={}, status="ok")
 
     def do_inspect(self, code, cursor_pos, detail_level=0, omit_sections=()):
