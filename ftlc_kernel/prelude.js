@@ -42,7 +42,10 @@
     return v;
   };
   const text = a => a.map(x => (typeof x === "string" ? x : show(x))).join(" ") + "\n";
-  const { __out, __plot, __bars, __display } = globalThis;
+  const { __out, __display, __hue } = globalThis;
+  // QuickJS drops the message of an exception from Python, so these return it.
+  const checked = f => (...a) => { const why = f(...a); if (why) throw new Error(why); };
+  const [__plot, __bars, __surface, __animate] = ["__plot", "__bars", "__surface", "__animate"].map(k => checked(globalThis[k]));
   const hidden = (o, k, value) => Object.defineProperty(o, k, { value, writable: true, configurable: true, enumerable: false });
   hidden(globalThis, "console", {});
   for (const k of ["log", "info", "debug"]) console[k] = (...a) => __out("stdout", text(a));
@@ -57,6 +60,29 @@
     else __plot("data", data(Array.from(a, Number)), data(Array.from(b, Number)));
   });
   hidden(globalThis, "bars", (a, b) => (b === undefined ? __bars("null", data(Array.from(a, Number))) : __bars(data(Array.from(a)), data(Array.from(b, Number)))));
+  hidden(globalThis, "hue", (h, light = 0.6) => __hue(Number(h), Number(light)));
+  // surface(f, x0, x1, y0, y1) or surface(rows), and last perhaps { title, xlabel, ylabel, zlabel }
+  hidden(globalThis, "surface", (z, ...a) => {
+    const options = data(a.length && typeof a[a.length - 1] === "object" ? a.pop() : {});
+    if (typeof z !== "function") return void __surface(data(Array.from(z, r => Array.from(r, Number))), "null", options);
+    const [x0 = -3, x1 = 3, y0 = x0, y1 = x1] = a, n = 121, all = [];
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) all.push(Number(z(x0 + ((x1 - x0) * i) / (n - 1), y0 + ((y1 - y0) * j) / (n - 1))));
+    __surface(data(all), data([x0, x1, y0, y1]), options);
+  });
+  hidden(globalThis, "animate", (seconds, draw, rate = 30) => {
+    if (typeof draw !== "function") throw new TypeError("animate(seconds, f => { ... }): the second argument must be a function");
+    if (!(seconds > 0 && seconds <= 600 && rate >= 1 && rate <= 120)) throw new RangeError("animate: from 0 to 600 seconds, at 1 to 120 pictures a second");
+    const pictures = [], count = Math.max(1, Math.round(seconds * rate)), f = { dt: 1 / rate };
+    let now;
+    for (const k of ["view", "circle", "ring", "rect", "line", "arrow", "path", "area", "dots", "text", "trail"]) f[k] = (...a) => void now.push([k, ...a]);
+    f.field = (columns, rows, value, lo = 0, hi = 1) => {
+      const all = [];
+      if (typeof value === "function") for (let j = 0; j < rows; j++) for (let i = 0; i < columns; i++) all.push(Number(value(i, j)));
+      now.push(["field", columns, rows, typeof value === "function" ? all : value, lo, hi]);
+    };
+    try { for (let k = 0; k < count; k++) now = [], f.number = k, f.t = k / rate, draw(f), pictures.push(data(now)); }
+    finally { if (pictures.length) __animate(Number(seconds), Number(rate), `[${pictures.join(",")}]`); }
+  });
   const shared = new Set(), state = {};
   const api = {
     show, data,
@@ -80,6 +106,6 @@
     failed: () => (state.v instanceof Error ? String(state.v) : "Error: " + show(state.v)),
     value: () => data(state.v),
   };
-  for (const k of ["__out", "__plot", "__bars", "__display"]) delete globalThis[k];
+  for (const k of ["__out", "__plot", "__bars", "__display", "__surface", "__animate", "__hue"]) delete globalThis[k];
   return api;
 })()

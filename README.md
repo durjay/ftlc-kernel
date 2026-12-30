@@ -52,7 +52,7 @@ means[0].mean      // means is a std::vector<means_row>
 ```
 
 SQL is SQLite and always there; JavaScript (QuickJS) and Lua 5.4 come with the `languages` extra. Each keeps its own tables and variables
-between cells. `plot` and `bars` work in JavaScript, Lua and Python too, and all three see SQL tables by name.
+between cells. `plot`, `bars`, `surface` and `animate` work in JavaScript, Lua and Python too, and all three see SQL tables by name.
 Python is the one the kernel runs on, with the packages installed there; data frames and matplotlib figures show as usual.
 `%%c` compiles a C program, or just statements, with FTLC; it shares nothing with other cells. [Details](docs/design.md#other-languages)
 

@@ -11,6 +11,8 @@ from array import array
 from multiprocessing.connection import Connection
 from pathlib import Path
 
+from . import frame
+
 HERE = Path(__file__).parent
 SHOWN = 100                                    # rows of a table that are displayed
 
@@ -144,6 +146,29 @@ class Pictures:
         flat = array("d", [v for i, y in enumerate(ys) for v in (i, float("nan") if y is None else float(y))])
         self.send("display", f"application/x-jup-plot;bars;{len(ys)};{len(options)}", options + flat.tobytes())
 
+    def surface(self, rows, at, options):
+        """Rows of numbers, or 121 x 121 values of a function between the numbers of `at`."""
+        if not at: return frame.surface(self.send, rows, **options)
+        flat = iter([float("nan") if v is None else v for v in rows])
+        frame.surface(self.send, lambda x, y: next(flat), *at, **options)
+
+    def animation(self, seconds, rate, pictures):
+        """Pictures as commands, see frame.replay. There are fewer than planned if drawing one failed."""
+        def draw(f):
+            if f.number >= len(pictures): raise StopIteration
+            drawn(f)
+        drawn = frame.replay(pictures)
+        try: frame.animate(self.send, seconds, draw, rate)
+        except StopIteration: pass
+
+
+def told(f):
+    """f, which returns the message of an error instead of raising it."""
+    def g(*a):
+        try: f(*a)
+        except Exception as e: return str(e) or type(e).__name__
+    return g
+
 
 class Js(Pictures):
     def __init__(self, send):
@@ -153,8 +178,11 @@ class Js(Pictures):
         self.js = quickjs.Context()
         self.js.set_max_stack_size(4 << 20)
         self.js.add_callable("__out", lambda name, text: send("out", name, text))
-        self.js.add_callable("__plot", lambda kind, xs, ys: self.plot(kind, json.loads(xs), json.loads(ys)))
-        self.js.add_callable("__bars", lambda xs, ys: self.bars(json.loads(xs), json.loads(ys)))
+        self.js.add_callable("__plot", told(lambda kind, xs, ys: self.plot(kind, json.loads(xs), json.loads(ys))))
+        self.js.add_callable("__bars", told(lambda xs, ys: self.bars(json.loads(xs), json.loads(ys))))
+        self.js.add_callable("__surface", told(lambda rows, at, options: self.surface(json.loads(rows), json.loads(at), json.loads(options))))
+        self.js.add_callable("__animate", told(lambda seconds, rate, pictures: self.animation(seconds, rate, json.loads(pictures))))
+        self.js.add_callable("__hue", lambda h, light: frame.hue(h, light))
         self.js.add_callable("__display", lambda mime, text: send("display", mime, text.encode()))
         api = self.js.eval((HERE / "prelude.js").read_text())
         self.js.set("__api", api)
@@ -247,7 +275,9 @@ class Lua(Pictures):
         api = self.lua.execute((HERE / "prelude.lua").read_text(), lambda name, text: send("out", name, text),
                                lambda kind, xs, ys: self.plot(kind, xs and self.python(xs), self.python(ys)),
                                lambda mime, text: send("display", mime, text if isinstance(text, bytes) else text.encode()),
-                               lambda xs, ys: self.bars(xs and self.python(xs), self.python(ys)))
+                               lambda xs, ys: self.bars(xs and self.python(xs), self.python(ys)),
+                               lambda rows, at, options: self.surface(self.python(rows), at and self.python(at), self.python(options) or {}),
+                               lambda seconds, rate, pictures: self.animation(seconds, rate, self.python(pictures)), frame.hue)
         self.lua.globals()["python"] = None
         self.share, self.forget, self.show, self.go = api["share"], api["forget"], api["show"], api["run"]
 

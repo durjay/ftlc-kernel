@@ -87,6 +87,88 @@ def test_too_many_dots(s):
     assert "one picture in 2" in a.text() and "stops" not in a.text() and [op for op, _ in a.shapes(44)] == [7]
 
 
-def test_own_names_win(s):
+def test_own_names_win():
+    s = Session()
     r = s.execute("struct Color { int r; }; Color c{3}; int hue = 4; if (c.r + hue != 7) throw 1;")
+    s.close()
     assert r.status == "ok", r.error
+
+
+# The same picture in each language gives the same drawing as in C++.
+SAME = {
+    "py": """class P:
+    def __init__(self, x, y): self.x, self.y = x, y
+ps = [P(0, 0), P(1, 1), P(2, 0)]
+@animate(1, rate=10)
+def draw(f):
+    f.view(0, 4, 0, 2)
+    f.field(3, 2, lambda i, j: i + j, 0, 3)
+    f.circle(1, 1, .5); f.ring(1, 1, .5, "red"); f.rect(0, 0, 1, 1, "green 50%"); f.line(0, 0, 1, 1); f.arrow(0, 0, 1, 1, "#ff8800")
+    f.path(ps); f.area([(0, 0), (1, 2)], hue(.3)); f.dots(ps); f.text(1, 1, "t < é"); f.trail(f.t, 1)""",
+    "js": """const ps = [{x: 0, y: 0}, {x: 1, y: 1}, {x: 2, y: 0}];
+animate(1, f => {
+  f.view(0, 4, 0, 2);
+  f.field(3, 2, (i, j) => i + j, 0, 3);
+  f.circle(1, 1, .5); f.ring(1, 1, .5, "red"); f.rect(0, 0, 1, 1, "green 50%"); f.line(0, 0, 1, 1); f.arrow(0, 0, 1, 1, "#ff8800");
+  f.path(ps); f.area([[0, 0], [1, 2]], hue(.3)); f.dots(ps); f.text(1, 1, "t < é"); f.trail(f.t, 1);
+}, 10);""",
+    "lua": """local ps = {{x = 0, y = 0}, {x = 1, y = 1}, {x = 2, y = 0}}
+animate(1, function(f)
+  f.view(0, 4, 0, 2)
+  f.field(3, 2, function(i, j) return i + j end, 0, 3)
+  f.circle(1, 1, .5) f:ring(1, 1, .5, "red") f.rect(0, 0, 1, 1, "green 50%") f.line(0, 0, 1, 1) f.arrow(0, 0, 1, 1, "#ff8800")
+  f.path(ps) f.area({{0, 0}, {1, 2}}, hue(.3)) f.dots(ps) f.text(1, 1, "t < é") f.trail(f.t, 1)
+end, 10)""",
+}
+
+
+def need(language):
+    if language != "py": pytest.importorskip({"js": "quickjs", "lua": "lupa"}[language])
+
+
+@pytest.mark.parametrize("language", SAME)
+def test_same_drawing_in_every_language(s, language):
+    need(language)
+    a, = shown(s, ALL)
+    b, = shown(s, f"%%{language}\n{SAME[language]}")
+    assert (a.count, a.rate, a.view, a.starts) == (b.count, b.rate, b.view, b.starts)
+    for k in range(a.count):
+        for (p, x), (q, y) in zip(a.shapes(k), b.shapes(k), strict=True): assert (p, x) == (q, y), (k, p)
+
+
+@pytest.mark.parametrize("language, code", [("py", "surface(lambda x, y: x * x + y, 0, 2, -1, 1, zlabel='h')"), ("js", "surface((x, y) => x * x + y, 0, 2, -1, 1, {zlabel: 'h'})"),
+                                            ("lua", "surface(function(x, y) return x * x + y end, 0, 2, -1, 1, {zlabel = 'h'})")])
+def test_surface_in_every_language(s, language, code):
+    need(language)
+    a, = shown(s, "surface([](double x, double y) { return x * x + y; }, 0, 2, -1, 1)")
+    b, = shown(s, f"%%{language}\n{code}")
+    assert (b.z, b.at, b.options) == (a.z, a.at, {"zlabel": "h"})
+
+
+@pytest.mark.parametrize("language, code", [("py", "surface([[1, 2, 3], [4, 5, None]])"), ("js", "surface([[1, 2, 3], [4, 5, NaN]])"), ("lua", "surface({{1, 2, 3}, {4, 5, 0/0}})")])
+def test_rows_in_every_language(s, language, code):
+    need(language)
+    a, = shown(s, f"%%{language}\n{code}")
+    assert (a.nx, a.ny, a.lo, a.hi) == (3, 2, 1, 5)
+
+
+@pytest.mark.parametrize("language, code", [("py", "def d(f):\n    if f.t >= 1: raise ValueError('here')\n    f.circle(0, 0, 1)\nanimate(2, d)"), ("js", "animate(2, f => { if (f.t >= 1) throw Error('here'); f.circle(0, 0, 1); })"),
+                                            ("lua", "animate(2, function(f) if f.t >= 1 then error('here') end f.circle(0, 0, 1) end)")])
+def test_errors_in_every_language(s, language, code):
+    need(language)
+    got = []
+    r = s.execute(f"%%{language}\n{code}", on_rich=got.append)
+    assert r.status == "runtime_error" and "here" in r.error["message"], r.error
+    assert got[0].count == 30 and got[0].planned == 60
+
+
+@pytest.mark.parametrize("language, code", [("py", "animate(1, lambda f: f.circle(0, 0, 1, 'blu'))"), ("js", "animate(1, f => f.circle(0, 0, 1, 'blu'))"), ("lua", "animate(1, function(f) f.circle(0, 0, 1, 'blu') end)")])
+def test_wrong_color_in_every_language(s, language, code):
+    need(language)
+    r = s.execute(f"%%{language}\n{code}")
+    assert r.status == "runtime_error" and "no color 'blu'" in r.error["message"], r.error
+
+
+def test_plot_says_what_is_wrong_in_javascript(s):
+    need("js")
+    assert "as many x values as y values" in s.execute("%%js\nplot([1, 2], [1])").error["message"]

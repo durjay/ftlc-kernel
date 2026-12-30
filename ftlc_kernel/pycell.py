@@ -1,6 +1,7 @@
 """Cells in Python, for worker.py: a namespace of their own that lasts, the value of the last expression, plots and data frames."""
 from __future__ import annotations
 import ast, asyncio, builtins, dataclasses, datetime, inspect, io, json, math, pathlib, reprlib, sys, types, warnings
+from . import frame
 from .worker import Failed, Pictures, real_keys
 
 KINDS = ("_repr_html_", "text/html"), ("_repr_svg_", "image/svg+xml"), ("_repr_markdown_", "text/markdown"), ("_repr_latex_", "text/latex")
@@ -110,7 +111,8 @@ class Py(Pictures):
         self.vars = self.module.__dict__
         sys.modules["__main__"] = self.module                                 # so that pickle and dataclasses find what cells define
         sys.argv = [""]
-        extra = dict(plot=self._plot, bars=lambda a, b=None: self._then(self.bars, a if b is not None else None, b if b is not None else a), display=self.display, input=self._input)
+        extra = dict(plot=self._plot, bars=lambda a, b=None: self._then(self.bars, a if b is not None else None, b if b is not None else a), display=self.display, input=self._input,
+                     surface=self._surface, animate=self._animate, hue=frame.hue)
         self.vars["__builtins__"] = {**vars(builtins), **extra}               # a name of your own hides them
         self.out, self.err = Stream("stdout", self), Stream("stderr", self)
         warnings.filterwarnings("ignore", message=".*non-interactive, and thus cannot be shown")
@@ -131,6 +133,16 @@ class Py(Pictures):
             return self._then(lambda x, y: self.plot("curve", x, y), xs, map(at, xs))
         if b is None: return self._then(lambda y: self.plot("list", None, y), a)
         self._then(lambda x, y: self.plot("data", x, y), a, b)
+
+    def _surface(self, z, *a, **options):
+        self.out.flush(), self.err.flush()
+        frame.surface(self.send, z, *a, **options)
+
+    def _animate(self, seconds, draw=None, rate=30):
+        """animate(4, draw), or @animate(4) before `def draw(f):`"""
+        if draw is None: return lambda draw: self._animate(seconds, draw, rate)
+        self.out.flush(), self.err.flush()
+        frame.animate(self.send, seconds, draw, rate)
 
     def display(self, *values):
         """display(value, ...) or, like in the other languages, display(mime, data)."""

@@ -59,12 +59,18 @@ Surface surface(R&& rows) {
   return {std::move(z), nx, ny, 0, double(nx - 1), 0, double(ny - 1)};
 }
 
-// A color: one of the names below, which suit light and dark notebooks, or "#rrggbb". With `% 0.5` it is half transparent.
+// A color: one of the names below, which suit light and dark notebooks, or "#rrggbb". "blue 50%" and Color("blue") % 0.5 are half transparent.
 struct Color {
   unsigned v;                                       // bit 31: v is a name; 7 bits of opacity; red, green and blue, or the number of the name
   Color(const char* s) : Color(std::string_view(s)) {}
   Color(const std::string& s) : Color(std::string_view(s)) {}
-  Color(std::string_view s) {
+  Color(std::string_view s) {                       // also "blue 50%"
+    if (s.size() > 1 && s.back() == '%') {
+      double a = 0;
+      for (char c : s.substr(std::min(s.find(' '), s.size()))) if (c >= '0' && c <= '9') a = a * 10 + (c - '0');
+      *this = Color(s.substr(0, s.find(' '))) % (a / 100);
+      return;
+    }
     static const char* const names[] = {"ink", "muted", "paper", "blue", "orange", "aqua", "yellow", "magenta", "green", "violet", "red"};
     for (unsigned i = 0; i < 11; ++i) if (s == names[i]) { v = 0xff000000u | i; return; }
     unsigned c = 0;

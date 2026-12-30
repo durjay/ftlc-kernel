@@ -21,7 +21,7 @@ Starting a new binary instead of loading it would add about 100 ms per cell on m
 | `engine.py` | The session: finds what a cell needs, generates its program, compiles it, runs it, keeps the result |
 | `prelude.hpp` | Included in each cell: variable slots, heap, display functions, type checks |
 | `plot.hpp`, `plot.py` | `plot`: the cell samples and sends numbers, Python draws the SVG |
-| `scene.hpp`, `scene.py` | `surface` and `animate`; `lab.js` draws them |
+| `scene.hpp`, `scene.py`, `frame.py` | `surface` and `animate` for C++, their pictures, the same for Python, JavaScript and Lua; `lab.js` draws them |
 | `runner.c`, `runner_macos.h`, `runner_linux.h` | The live process and the loaders |
 | `complete.py` | Member completion: finds the expression before the cursor and where to ask about it |
 | `replay.py`, `replay.hpp` | Records each change of a variable |
@@ -172,7 +172,9 @@ animate(6, [&](Frame& f) {                       // seconds; a third argument se
 
 - **Frame.** `t`, `dt`, `number`; `view(x0, x1, y0, y1)` sets what is visible, at first -8 to 8 and -4.5 to 4.5 with y upwards; `circle`, `ring`, `rect`, `line`,
   `arrow`, `path`, `area`, `dots`, `text`, `trail`, and `field(columns, rows, value, lo, hi)` for values as colors. Points are anything with `x` and `y`, pairs, or arrays.
-- **Colors** go by name (`"ink"`, `"blue"`, `"orange"`, ...) and suit light and dark notebooks. `"#ff8800"`, `Color(r, g, b)` and `hue(0.3)` are fixed. `Color("blue") % 0.5` is half transparent.
+- **Colors** go by name (`"ink"`, `"blue"`, `"orange"`, ...) and suit light and dark notebooks. `"#ff8800"`, `Color(r, g, b)` and `hue(0.3)` are fixed. `"blue 50%"` is half transparent.
+- **Python, JavaScript and Lua** have the same `animate`, `surface` and `hue`, with the same drawing: `animate(6, f => { f.circle(0, 0, .5, "yellow"); });`. In Python also
+  `@animate(6)` before a function. The options of a surface come last there: `surface(f, -3, 3, zlabel="height")`, `{zlabel: "height"}` in JavaScript, `{zlabel = "height"}` in Lua.
 - **An animation is recorded, not live.** The cell computes all pictures at once, which takes milliseconds, and JupyterLab plays them. So one can go back
   in time, it plays without a kernel, and a crash at picture 40 leaves 40 pictures. The price: it cannot react to the mouse. Sliders and dragged numbers do that.
 - Drawings of more than 12 MB lose every second picture, and the output says so. The cell stops drawing after 32 MB.
