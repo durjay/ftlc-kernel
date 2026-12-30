@@ -43,10 +43,14 @@ class Sql:
             return sqlite3.SQLITE_DENY
         return sqlite3.SQLITE_OK
 
+    def _has(self, name):
+        return self.db.execute("select 1 from sqlite_master where name = ? collate nocase union all select 1 from sqlite_temp_master where name = ? collate nocase", (name, name)).fetchone()
+
+    def _ours(self, name): self.send("out", "stderr", f"note: '{name}' is the SQL table here, not the C++ variable\n")
+
     def _table(self, name, text):
         q = '"' + name.replace('"', '""') + '"'
-        if self.db.execute("select 1 from sqlite_master where name = ? collate nocase union all select 1 from sqlite_temp_master where name = ? collate nocase", (name, name)).fetchone():
-            return self.send("out", "stderr", f"note: '{name}' is the SQL table here, not the C++ variable\n")
+        if self._has(name): return self._ours(name)
         t, seen, columns = json.loads(text), set(), []
         for c in t["columns"]:
             unique, k = c, 2
@@ -75,6 +79,11 @@ class Sql:
         for n in self.made.pop(q["cell"], ()) if q["cell"] else ():        # the cell runs again: what it made goes
             if n in (have := self._names()): self.db.execute(f'drop {have[n][1]} "{have[n][0]}"')
         self.before, self.new, self.changed = set(self._names()), set(), ""
+        own = set()
+        for i, (source, at, end, text) in reversed(list(enumerate(q.get("fast", ())))):      # statements whose scan C++ has done, see fastsql.py
+            if self._has(source): own.add(source), tables.pop(f"__fast{i}")
+            else: code = code[:at] + text + "\n" * code.count("\n", at, end) + code[end:]
+        for name in sorted(own - set(tables)): self._ours(name)
         for name, text in tables.items(): self._table(name, text)
         self.db.set_authorizer(self._allow)
         params = {k: json.loads(v) for k, v in values.items()}
@@ -100,6 +109,11 @@ class Sql:
                 why = f"'{self.refused}' is a C++ variable, which SQL can only read; '%%sql {self.refused}' stores the result of a query in it" if self.refused else str(e)
                 raise Failed("SQLError", f"{why} (statement in line {line})")
             line, out = line + out.count("\n"), ""
+            if self.ours and (taken := self.ours & set(self._names())):        # the cell made a table of that name: from here on it is meant
+                self.db.set_authorizer(None)
+                for name in taken: self.db.execute(f'drop table temp."{name}"')
+                self.ours -= taken
+                self.db.set_authorizer(self._allow)
         self.db.set_authorizer(None)
         self.new = set(self._names()) - self.before
         if q["cell"]: self.made[q["cell"]] = self.new

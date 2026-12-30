@@ -129,3 +129,19 @@ def test_sql_tables_in_javascript_and_lua(cells):
     assert ok(cells("i", "%%sql\ninsert into by_h values (9, 9)", auto=True)).held
     ok(cells("l", "%%lua\n#by_h"))
     assert cells.out == "1"
+
+
+@pytest.mark.parametrize("type", ["std::map<int, double>", "std::set<long>", "std::multimap<char, std::string>"])
+def test_a_quick_trial_reads_data_with_another_layout(type):
+    """FTLC lays out maps and sets with number keys in another way at -O0, where trials compile."""
+    s, text = Session(), []
+    try:
+        assert s.execute(f"#include <map>\n#include <set>\n{type} m; int n = 1;").status == "ok"
+        s.quick = True
+        for i in range(2):
+            r = s.execute(f"n = {i + 5}; std::cout << m.size() + n;", lambda n, t: text.append(t), trial=True)
+            assert r.status == "ok", r.error
+        assert "".join(text) == "56" and s.bound == {"m"} and s.quick
+        r = s.execute("n", on_display=lambda m, d: text.append(d.decode()), trial=True)
+        assert text[-1] == "1" and s.level[-1] == "-O0"        # cells without it stay quick
+    finally: s.close()

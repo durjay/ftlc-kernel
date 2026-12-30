@@ -137,17 +137,24 @@ template <class T> std::remove_reference_t<T>& get(int id) {
   if constexpr (std::is_reference_v<T>) return **static_cast<Stored<T>*>(s.p);
   else return *static_cast<std::remove_reference_t<T>*>(s.p);
 }
-template <class T> void born(int id) {
+template <class T> Walk print_of() {
   Walk w;
   walk<T>(w);
+#ifdef __OPTIMIZE__
+  // Behind a base pointer or in a std::any there may be a map, whose layout depends on this (see Session._execute).
+  if (!w.portable) w.mix("optimized");
+#endif
+  return w;
+}
+template <class T> void born(int id) {
+  Walk w = print_of<T>();
   slot(id).type = w.hash, slot(id).live = w.portable ? 1 : 2;
 #ifdef JUP_STABLE_NUMBERS
   slot(id).live = 1;
 #endif
 }
 template <class T> void check(int id, const char* name) {
-  Walk w;
-  walk<T>(w);
+  Walk w = print_of<T>();
   if (slot(id).type != w.hash) throw Stale{name};
 }
 
@@ -165,7 +172,7 @@ template <class F> void show_result(F&& f) {
 template <class F> int guard(F&& f) {
   try { f(); return 0; }
   catch (const Stale& e) {
-    fail("StaleVariable", std::string("'") + e.name + "' was created with an older definition of its type; run the cell that defines it again");
+    fail("StaleVariable", std::string("'") + e.name + "' was created with an older definition of its type, or with another -O flag; run the cell that defines it again");
   }
   catch (const std::exception& e) { 
     int bad = 0;

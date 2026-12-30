@@ -63,20 +63,20 @@ class FtlcKernel(Kernel):
         s.count = self.execution_count - 1               # diagnostics name the cell as the notebook shows it
         # While a number is dragged (labextension/static/lab.js), a cell should compile fast, unless its own work takes longer than that saves.
         meta = cell_meta or {}
-        trial, auto, flags = bool(meta.get("ftlc_trial")), meta.get("ftlc_auto"), s.flags
+        trial, auto = bool(meta.get("ftlc_trial")), meta.get("ftlc_auto")
         stop = threading.Timer(float(meta.get("ftlc_limit") or 0), s.interrupt)
         if meta.get("ftlc_limit"): stop.start()
-        if (trial or "ftlc_sweep" in meta or "ftlc_seek" in meta) and cell_id not in self.slow: s.flags = [f for f in flags if not f.startswith("-O")] + ["-O0"]
+        s.quick = (trial or "ftlc_sweep" in meta or "ftlc_seek" in meta) and cell_id not in self.slow
         if want := meta.get("ftlc_sweep") or meta.get("ftlc_seek"):
             try: return dict(ok, ftlc=self._explore(code, want, "ftlc_seek" in meta, cell_id or "", rich))
             except ValueError as e: return dict(status="error", ename="NotFound", evalue=str(e), traceback=[str(e)], execution_count=self.execution_count)
             finally:
-                s.flags = flags
+                s.quick = False
                 stop.cancel()
         try: r = s.execute(code, (lambda n, t: None) if silent else self._text, display, cell_id or "", on_rich=rich, trial=trial,
                           inputs=meta.get("ftlc_inputs"), auto=bool(auto))
         finally:
-            s.flags = flags
+            s.quick = False
             stop.cancel()
         if trial and r.timing_ms.get("run", 0) > 10: self.slow.add(cell_id)
         cell = f"In[{self.execution_count}]"

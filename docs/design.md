@@ -23,6 +23,7 @@ Starting a new binary instead of loading it would add about 100 ms per cell on m
 | `plot.hpp`, `plot.py` | `plot`: the cell samples and sends numbers, Python draws the SVG |
 | `runner.c`, `runner_macos.h`, `runner_linux.h` | The live process and the loaders |
 | `complete.py` | Member completion: finds the expression before the cursor and where to ask about it |
+| `fastsql.py`, `sql.hpp` | Scans of C++ containers for SQL cells |
 | `languages.py`, `worker.py`, `share.hpp`, `prelude.js`, `prelude.lua` | SQL, JavaScript and Lua cells |
 | `kernel.py` | Jupyter kernel |
 | `labextension/` | JupyterLab extension for dragging numbers: one plain JavaScript file, no build |
@@ -75,6 +76,10 @@ first drops the tables it made. `%%c` cells are programs of their own, compiled 
 - **Reading.** The engine looks for names of C++ variables in the cell and sends those as JSON. The names and types of struct fields come
   from FTLC. What arrives is a copy: changing it is an error in SQL and JavaScript, and is lost in Lua.
 - **SQL** sees a container as a table: one column per field, `value` for plain elements, `key` first for a map. Nested values are JSON text.
+  A query over one container is not given a copy of it. `fastsql.py` turns its `where`, `group by` and sums, or its first rows for `limit`, into a C++ loop
+  (`sql.hpp`) that makes a small table, and SQLite runs the rest of the query over that. On a million rows this takes about 40 ms in place of more than a second,
+  most of it compiling. Joins, subqueries, windows and whatever the C++ side cannot do exactly like SQLite (it does not compile, or throws) use a copy as before.
+  `tests/test_fastsql.py` compares both ways, also on random queries (`SQL_SEED`, `SQL_RANDOM`).
   `:name` is the value of a C++ variable.
 - **Storing.** After `%%js name`, the value of the last expression (in SQL the last rows) becomes the C++ variable `name`. Its type follows from
   the values: `long long`, `double`, `bool`, `std::string`, `std::vector`, a struct for objects, `std::optional` where some are missing.

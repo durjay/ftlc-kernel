@@ -3,11 +3,11 @@
 Front ends (Jupyter, the agent interface) only call Session.execute().
 """
 from __future__ import annotations
-import codecs, hashlib, json, os, re, select, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+import codecs, hashlib, json, os, re, select, shutil, signal, socket, sqlite3, subprocess, sys, tempfile, threading, time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
-from . import languages, names as short, plot
+from . import fastsql, languages, names as short, plot
 from .complete import NOT_MEMBERS, STD, place, receiver
 from .split import Incomplete, Item, idents, split
 
@@ -88,6 +88,8 @@ class Session:
         self.count = 0
         self.at: dict[str, float] = {}
         self.auto = False
+        self.quick = False           # compile at -O0, for cells that run briefly
+        self.level = self.flags      # the flags of the cell being compiled
         self.reset()
 
     def _has_number_file(self) -> bool:
@@ -114,6 +116,9 @@ class Session:
         self.uses: dict[str, set] = {}                 # the names each cell needs from others
         self.ran: dict[str, int] = {}                  # when each cell last ran for good
         self.runs = 0
+        self.bound: set[str] = set()                   # variables that only code of the session's -O level can read, see _execute
+        self.small: set[str] = set()                   # variables that are quick to scan
+        self.not_fast: set[str] = set()                # SQL that C++ could not scan for
         self.epoch = getattr(self, "epoch", 0) + 1       # changes when the session may have, see explore.seek
         self.maker: dict[str, str] = {}                # which cell made an SQL table
         self.known = dict(short.HELPERS)               # names that need no std:: or include, see names.py
@@ -220,6 +225,7 @@ class Session:
         if '#include "plot.hpp"' in extra:
             at = "".join(f'{{{c_text(k)}, {v!r}}}, ' for k, v in self.at.items())
             lines.append(f"namespace __jup {{ const Input inputs[] = {{{at}{{nullptr, 0}}}}; }}")
+        if any("__jup" in e.item.ids for e in body): lines.append('#include "sql.hpp"')
         if any(e.item.ids & {"jup_share", "jup_load"} or e.item.kind == "expr" for e in body): lines.append('#include "share.hpp"')
 
         # FTLC names a lambda after the tokens of the declaration around it and the file name where that declaration
@@ -390,12 +396,26 @@ class Session:
         params = set(re.findall(r":([A-Za-z_]\w*)", code)) & live if language == "sql" else set()
         tables, values, count = {}, {}, self.count
         names = languages.words(re.sub(r":[A-Za-z_]\w*", "", code) if language == "sql" else code) & live
-        ask = [("table" if language == "sql" else "value", n) for n in sorted(names)] + [("value", n) for n in sorted(params)]
-        if ask:
+        fast = fastsql.translate(code, live, bool(target)) if language == "sql" and names and code not in self.not_fast and sqlite3.sqlite_version_info >= (3, 43) else []       # older ones sum in another way
+        while True:
+            rest = code
+            for f in fast: rest = rest[:f.at] + " " * (f.end - f.at) + rest[f.end:]
+            if fast: names = languages.words(re.sub(r":[A-Za-z_]\w*", "", rest)) & live
+            ask = [("table" if language == "sql" else "value", n) for n in sorted(names)] + [("value", n) for n in sorted(params)]
+            if not ask and not fast: break
+            tables, values, got = {}, {}, None
+
             def take(mime, data): (tables if mime.split(";")[1] == "table" else values).__setitem__(mime.split(";")[2], data.decode(errors="replace"))
             self.count -= 1                  # the C++ parts have the name of this cell
-            got = self._execute("\n".join(f'jup_share("{k}", "{n}", {n});' for k, n in ask), on_output, take, "", False, False)
-            self.count = count
+            quick, self.quick = self.quick, all(f.source in self.small for f in fast) if fast else self.quick
+            try: got = self._execute("\n".join([f'jup_share("{k}", "{n}", {n});' for k, n in ask] + [f.code for f in fast]), on_output, take, "", False, False)
+            finally: self.count, self.quick = count, quick
+            if fast and got.status == "ok":  # -O0 compiles 10 ms faster and scans ten times slower, which pays for small data
+                (self.small.difference_update if got.timing_ms.get("run", 0) > (10 if self.small.issuperset(f.source for f in fast) else 0.8) else self.small.update)({f.source for f in fast})
+            if not fast or got.status not in ("compile_error", "runtime_error"): break
+            if got.error["name"] != "StaleVariable": self.not_fast.add(code)        # something in it that only SQLite does the same way
+            fast, names = [], languages.words(re.sub(r":[A-Za-z_]\w*", "", code)) & live
+        if ask or fast:
             if got.status != "ok":
                 got.cell, got.diagnostics = res.cell, []
                 return got
@@ -410,7 +430,7 @@ class Session:
             elif kind == "table": on_rich(languages.Table(*a))
             elif kind == "bundle": on_rich(languages.Bundle(*a))
             else: on_display(*a)
-        request = dict(language=language, code=code, tables=tables, values=values, wanted=bool(target), names=sorted(languages.words(code)), cell=cell_id, trial=trial)
+        request = dict(language=language, code=code, tables=tables, values=values, wanted=bool(target), names=sorted(languages.words(code)), cell=cell_id, trial=trial, fast=[(f.source, f.at, f.end, f.text) for f in fast])
         try:
             if python and self.worker:                   # the tables of SQL, by name; C++ variables go first
                 got = self.worker.run(dict(language="tables", names=[n for n in request["names"] if n not in values]), self.wake_r, lambda: False, message)
@@ -609,7 +629,7 @@ class Session:
         return old
 
     def _execute(self, code, on_output, on_display, cell_id, keep, trial) -> Result:
-        t0 = time.perf_counter()
+        t0, was = time.perf_counter(), (self.count, self.seq, self.slots)
         res = Result()
         self.count += 1
         cell = res.cell = f"In[{self.count}]"
@@ -626,6 +646,8 @@ class Session:
         numbers = self.numbers.read_text() if self.stable and self.numbers.exists() else ""
         while True:
             seen, new = self._order(self._visible(old, body, kept)), {id(e) for e in body}
+            quick = self.quick and not any(self.bound & {e.item.name, *e.item.var.get("names", ())} for e in seen)
+            self.level = [f for f in self.flags if not f.startswith("-O")] + ["-O0"] if quick else self.flags
             src, where = self._program(*self._place(seen, body), new, kept)
             ok = self._compile(src, where, cell, code, res)
             if not ok and not self.interrupted:
@@ -657,6 +679,13 @@ class Session:
         if self.auto and not trial and keep and (other := self._changes_others(seen, body, new, cell, owner)):
             res.held, trial = f"it changes '{other}', which belongs to another cell", True
         live = self._run(res, on_output, on_display, trial)
+        if quick and res.error and res.error["name"] == "StaleVariable":
+            # FTLC lays out a map or set with numbers as keys in another way at -O0. The cell has not begun: variables are checked first.
+            self.bound.add(res.error["message"].split("'")[1])
+            self.count, self.seq, self.slots = was
+            self.quick = False
+            try: return self._execute(code, on_output, on_display, cell_id, keep, trial)
+            finally: self.quick = True
         res.timing_ms["total"] = round((time.perf_counter() - t0) * 1e3, 2)
         if live is None or trial: return res      # crash, interrupt or trial: the session is as before the cell
         if lost := sorted({e.cell for e in self.kept_code if e not in kept}):
@@ -701,6 +730,8 @@ class Session:
                         if n in res.defined: res.defined.remove(n)
             gone = {n for e in lost for n in e.item.var.get("names", [e.item.name]) if n}
         self.entries = old
+        self.bound -= set(res.defined)
+        if res.defined: self.not_fast.clear()
         return res
 
     def _warn_stale_classes(self, before: str, after: str, body: list[Entry], res: Result):
@@ -737,7 +768,7 @@ class Session:
         path.write_text(src)
         pie = ["-pie"] if sys.platform == "linux" else []        # the Linux loader needs it; macOS programs always are
         same = [f"-fnumber-file={self.numbers}", "-DJUP_STABLE_NUMBERS"] if self.stable and name == "cell.cpp" else []
-        p = self.compiler = subprocess.Popen([self.ftlc, *self.flags, *pie, *same, "-I", str(HERE), "--diagnostics-format=json", str(path), "-o", str(self.exe)],
+        p = self.compiler = subprocess.Popen([self.ftlc, *self.level, *pie, *same, "-I", str(HERE), "--diagnostics-format=json", str(path), "-o", str(self.exe)],
                                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
         if self.interrupted: p.kill()                             # it came before there was a process to stop
         _, stderr = p.communicate()
