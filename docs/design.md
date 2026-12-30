@@ -133,7 +133,7 @@ While a number is dragged, the extension sends the cell again each time the text
 
 FTLC does not link objects of other compilers. So a cell of another language is one of two things, and `native.py` decides which by reading its tokens:
 
-- **A program** runs in a process of its own and shares nothing. Rust, Go, C, C++ and Objective-C statements without a `main` are put in one; Go gets the
+- **A program** runs in a process of its own and shares nothing. Rust, Go, D, Fortran, COBOL, C, C++ and Objective-C statements without a `main` are put in one; Go gets the
   imports of common packages it uses.
 - **A library**, if the cell exports C functions: `#[no_mangle] pub extern "C" fn` in Rust, `@_cdecl` in Swift, functions in C and Objective-C, `extern "C"` in C++,
   and in assembly a comment with the type, `// int add(int, int);`. The runner loads it, and the session gets a C++ function for each. A call costs what a
@@ -144,7 +144,8 @@ Limits:
 - Libraries work on macOS only. The Linux loader keeps thread-local storage of the C library away from cells, which other languages need.
 - Go is only for programs: its runtime starts threads, and with those a session has no snapshots.
 - The first build takes 0.1 to 1 second, depending on the compiler. The same code is not built twice in a session, unless it includes other files.
-- Fortran, D, Ada, Modula-2 and COBOL follow the documentation of their compilers; nobody has run them here.
+- Ada and Modula-2 follow the documentation of their compilers; nobody has run them here. Fortran, D and COBOL cells are only programs.
+- `%%gcc` and `%%g++` on macOS take the GCC of Homebrew if it is there. The `gcc` that comes with macOS is clang.
 
 ## Replay
 

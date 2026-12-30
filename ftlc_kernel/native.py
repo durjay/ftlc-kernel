@@ -25,11 +25,15 @@ class Language:
     get: str = ""                        # how to get the compiler
 
 
+# On macOS `gcc` is clang under another name; Homebrew's has its version in the name.
+def gnu(name): return (*(f"{name}-{n}" for n in range(20, 12, -1)), name) if MAC else (name,)
+
+
 C = dict(level=("-O1",), library=("-dynamiclib" if MAC else "-shared", "-fPIC"), get="xcode-select --install" if MAC else "the package gcc or clang")
 OBJC = dict(C, args=("-fobjc-arc", "-framework", "Foundation") if MAC else ())
 LANGUAGES = {
-    "clang": Language("C", ("clang",), ".c", **C), "gcc": Language("C", ("gcc",), ".c", **C),
-    "clang++": Language("C++", ("clang++",), ".cpp", args=("-std=c++20",), **C), "g++": Language("C++", ("g++",), ".cpp", args=("-std=c++20",), **C),
+    "clang": Language("C", ("clang",), ".c", **C), "gcc": Language("C", gnu("gcc"), ".c", **C),
+    "clang++": Language("C++", ("clang++",), ".cpp", args=("-std=c++20",), **C), "g++": Language("C++", gnu("g++"), ".cpp", args=("-std=c++20",), **C),
     "objc": Language("Objective-C", ("clang", "gcc"), ".m", **OBJC), "objc++": Language("Objective-C++", ("clang++", "g++"), ".mm", **{**OBJC, "args": ("-std=c++20", *OBJC["args"])}),
     "asm": Language("Assembly", ("clang", "gcc"), ".S", **{**C, "level": ()}),
     "swift": Language("Swift", ("swiftc",), ".swift", args=("-suppress-warnings",), level=("-Onone",), library=("-emit-library", "-parse-as-library"), get="Xcode or swift.org"),
@@ -217,8 +221,11 @@ def c_family(name: str, code: str, cell: str) -> Unit:
     whole = re.sub(r"\{\s*\}", "{}", flat(own))
     if good or bad or "@implementation" in see or re.search(r"\w\s*\([^(){};]*\)\s*(?:const\s*)?\{\}", re.sub(r"\b(?:if|for|while|switch)\s*\([^{}]*?\)\s*\{\}", "", whole)):
         return Unit(head + line + code, True, good, bad)
-    includes = "\n".join(l if re.match(r"\s*(#|@import|using\b)", l) else "" for l in code.split("\n"))
-    rest = "\n".join("" if re.match(r"\s*(#|@import|using\b)", l) else l for l in code.split("\n"))
+    lines, top = code.split("\n"), []                       # what goes before main: includes, and other directives at the start, but no #if
+    for l in lines:
+        first = all(t or not x.strip() or x.lstrip().startswith("//") for t, x in zip(top, lines))
+        top.append(bool(re.match(r"\s*(#\s*(include|import)\b|@import\b|using\b)", l) or first and re.match(r"\s*#\s*(define|undef|pragma)\b", l)))
+    includes, rest = ("\n".join(l if t == want else "" for t, l in zip(top, lines)) for want in (True, False))
     std = "".join(f"#include <{h}>\n" for h in ("algorithm", "cmath", "cstdio", "iostream", "map", "string", "vector")) + "using namespace std;\n" if plus else "".join(f"#include <{h}.h>\n" for h in ("stdio", "stdlib", "string", "math", "stdint", "stdbool"))
     a, b = ("@autoreleasepool {", "}") if objc and MAC else ("", "")
     return Unit(f"{head}{std}{line}{includes}\nint main(void) {{ {a}\n{line}{rest}\n{b} return 0; }}\n")
@@ -244,7 +251,16 @@ def read(name: str, code: str, cell: str) -> Unit:
             for f in good:
                 if f.name == m[2]: f.name = m[1]
         return Unit(code, bool(good or bad), good, bad)
-    return Unit(go(code, cell) if name == "go" else code)
+    if name == "go": return Unit(go(code, cell))
+    if name == "d" and not re.search(r"\bmain\s*\(", masked(code, "\"'`")): return Unit("import std; void main() { " + code + "\n}\n")
+    if name == "fortran":
+        lines = [l for l in re.sub(r"!.*", "", code).lower().split("\n") if l.strip()]
+        unit = r"\s*(?:program|module|submodule|subroutine|(?:[\w()=*, ]+\s)?function)\s+\w+"        # these have an end of their own
+        if lines and not re.match(unit, lines[0]) and not any(re.fullmatch(r"\s*end(?:\s*program.*)?\s*", l) for l in lines): code += "\nend"
+    if name == "cobol":
+        start = "" if re.search(r"\bprogram-id\b", code, re.I) else "IDENTIFICATION DIVISION. PROGRAM-ID. CELL. " + ("" if re.search(r"\bprocedure\s+division\b", code, re.I) else "PROCEDURE DIVISION. ")
+        code = start + code
+    return Unit(code + "\n")
 
 
 def optimizes(options: list[str]) -> bool: return any(re.match(r"-O|opt-level|-Copt-level", o) for o in options)
@@ -256,6 +272,7 @@ def command(name: str, compiler: str, unit: Unit, options: list[str], source: st
     args = [compiler, *l.before, *l.args, *level, *(l.library if unit.library else ()), *options]
     base = os.path.basename(compiler)
     if name == "go": return [compiler, "build", "-o", out, *options, source]
+    if name == "fortran": args += ["-J" if "gfortran" in base else "-module-dir", os.path.dirname(out) or "."]      # else its .mod files land beside the notebook
     if base == "cobc": return [*args, "-x", *([] if any(o.startswith(("-free", "-fixed")) for o in options) else ["-free"]), "-o", out, source]
     if base == "gcobol": return [*args, "-ffree-form", "-o", out, source]
     if base in ("ldc2", "dmd"): return [*args, f"-of={out}", source]

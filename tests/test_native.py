@@ -34,6 +34,8 @@ PROGRAMS = {
     "clang++": ("auto f = [](auto x) { return x * 2; };\nif (f(1) == 2) { cout << f(4) << endl; }", "8\n"),
     "rust": ('let v = vec![1, 2, 3];\nprintln!("{}", v.iter().sum::<i32>());', "6\n"), "swift": ("let a = [3, 1, 2].sorted()\nprint(a)", "[1, 2, 3]\n"),
     "go": ('import "strings"\ntype P struct{ X int }\nfunc (p P) up() int {\n  return p.X * 2\n}\np := P{1}\nfmt.Println(strings.Repeat("ab", p.up()))', "abab\n"),
+    "fortran": ("integer :: v(3) = [1, 2, 3]\nprint '(i0)', sum(v)", "6\n"), "d": ("int twice(int x) { return 2 * x; }\nwriteln([3, 1, 2].sort.map!twice);", "[2, 4, 6]\n"),
+    "cobol": ('DISPLAY "HELLO".', "HELLO\n"),
 }
 
 
@@ -125,7 +127,8 @@ def test_errors(cell):
     assert "unknown language %%kotlin" in r.error["message"] and "%%swift" in r.error["message"]
 
 
-@pytest.mark.parametrize("name, code, where", [("rust", 'let x: i32 = "a";', "]:2:14"), ("go", "x := 1", "]:2"), ("swift", 'let x: Int = "a"', "]:2:14")])
+@pytest.mark.parametrize("name, code, where", [("rust", 'let x: i32 = "a";', "]:2:14"), ("go", "x := 1", "]:2"), ("swift", 'let x: Int = "a"', "]:2:14"),
+                                               ("fortran", 'integer :: x\nx = "a"', "]:3:4"), ("d", 'int x = "a";', "](2)"), ("cobol", "DISPLAY X.", "]:2: error")])
 def test_errors_name_the_line(cell, name, code, where):
     need(name)
     r = cell(f"%%{name}\n{code}")
@@ -149,9 +152,22 @@ def test_stop(session, cell):
     assert (r.status, r.out) == ("interrupted", "on\n") and time.time() - t < 4
 
 
-def test_commands_of_untested_compilers():
+def test_whole_programs(cell, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for name, code in (("fortran", "module m\n integer :: k = 4\nend module\nprogram p\n use m\n print '(i0)', k\nend program p"), ("d", "import std.stdio;\nvoid main() { writeln(4); }"),
+                       ("cobol", "IDENTIFICATION DIVISION.\nPROGRAM-ID. P.\nDATA DIVISION.\nWORKING-STORAGE SECTION.\n01 K PIC 9 VALUE 4.\nPROCEDURE DIVISION.\n    DISPLAY K.\n    STOP RUN.")):
+        if native.tool(native.find(name).compilers): assert cell(f"%%{name}\n{code}").out == "4\n"
+    assert not list(tmp_path.iterdir())                      # nothing is left beside the notebook
+
+
+def test_gcc_is_gcc(cell):
+    if MAC and native.tool(native.find("gcc").compilers).endswith("/gcc"): pytest.skip("only clang here")
+    assert cell('%%gcc\n#ifdef __clang__\nputs("clang");\n#else\nputs("gcc");\n#endif').out == "gcc\n"
+
+
+def test_commands():
     def command(name, compiler, *options): return " ".join(native.command(name, compiler, native.Unit(""), list(options), "cell.x", "out"))
-    assert command("fortran", "gfortran", "-lblas") == "gfortran -O1 cell.x -lblas -o out"
+    assert command("fortran", "gfortran", "-lblas") == "gfortran -O1 -J . cell.x -lblas -o out"
     assert command("ada", "gnatmake") == "gnatmake -q cell.x -o out"
     assert command("cobol", "cobc") == "cobc -x -free -o out cell.x"
     assert command("d", "ldc2", "-O") == "ldc2 -O -of=out cell.x"

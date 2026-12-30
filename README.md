@@ -74,8 +74,8 @@ std::vector<double> v{1, 2, 3.5};
 total(v.data(), v.size())      // 6.5, the vector is not copied
 ```
 
-`%%clang++ -framework Accelerate` reaches libraries that FTLC cannot link. `%%fortran`, `%%d`, `%%ada`, `%%modula2` and `%%cobol` run programs and are
-not tested yet. [Details](docs/design.md#other-compilers)
+`%%clang++ -framework Accelerate` reaches libraries that FTLC cannot link. `%%fortran`, `%%d` and `%%cobol` run programs. So do `%%ada` and
+`%%modula2`, which are not tested yet. [Details](docs/design.md#other-compilers)
 
 ## Agents
 
