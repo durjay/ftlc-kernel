@@ -104,4 +104,4 @@ Bug reports, ideas and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBU
 
 ## License
 
-[MIT](LICENSE). ftlc-kernel is a project of its own; the compiler comes from [Rysana](https://rysana.com/ftlc).
+[MIT](LICENSE). Copyright (c) 2026 Durjay Mishra
