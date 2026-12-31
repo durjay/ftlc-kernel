@@ -58,8 +58,8 @@ def cache_dir() -> Path:
 def build_runner() -> Path:
     """The runner is compiled once per version of runner.c, with the system compiler (it needs dlsym)."""
     u = os.uname()
-    if (u.sysname, u.machine) not in (("Darwin", "arm64"), ("Linux", "x86_64")):
-        raise RuntimeError(f"ftlc-kernel runs on Apple silicon macOS and x86-64 Linux, not {u.sysname} {u.machine} (see docs/design.md)")
+    if (u.sysname, u.machine) not in (("Darwin", "arm64"), ("Linux", "x86_64"), ("Linux", "aarch64")):
+        raise RuntimeError(f"ftlc-kernel runs on Apple silicon macOS and on Linux (x86-64, arm64), not {u.sysname} {u.machine} (see docs/design.md)")
     src = HERE / "runner.c"
     exe = cache_dir() / ("runner-" + hashlib.sha256(b"".join(p.read_bytes() for p in sorted(HERE.glob("runner*")))).hexdigest()[:16])
     if not exe.exists():

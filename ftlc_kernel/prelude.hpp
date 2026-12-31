@@ -18,8 +18,13 @@
 
 namespace __jup {
 struct Slot { void* p; unsigned long type, live, pad; };
-inline void** host() { return reinterpret_cast<void**>(0x200000000000ul); }
-inline Slot& slot(int i) { return reinterpret_cast<Slot*>(0x200000000000ul + 4096)[i]; }
+#if defined __linux__ && defined __aarch64__
+constexpr unsigned long table = 0x2000000000ul;
+#else
+constexpr unsigned long table = 0x200000000000ul;
+#endif
+inline void** host() { return reinterpret_cast<void**>(table); }
+inline Slot& slot(int i) { return reinterpret_cast<Slot*>(table + 4096)[i]; }
 }
 
 // One heap for the whole session: memory from one cell's image is freed by another's.

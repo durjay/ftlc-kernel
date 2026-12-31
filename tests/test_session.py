@@ -1,4 +1,4 @@
-import os, signal, threading, time
+import os, signal, sys, threading, time
 import pytest
 from ftlc_kernel.engine import Session
 
@@ -241,6 +241,13 @@ struct alignas(512) A { char c; }; A* a = new A; A* as = new A[3]; int* is = new
     assert x("rc + (size_t(p[0]) % 64) + (size_t(p[1]) % 256) + (size_t(a) % 512) + (size_t(as) % 512)") == "0"
     x("for (auto*& q : p) { q = realloc(q, 5000); memset(q, 1, 5000); }")
     x("for (auto* q : p) free(q); free(line); delete a; delete[] as; delete[] is;")
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux")
+def test_no_crash_reporter(y):
+    """1 is the only limit that also stops a reporter such as Ubuntu's, which takes a second for each crash."""
+    y("int n = 1;")
+    assert "core file size 1 1" in " ".join(open(f"/proc/{y.s.pid}/limits").read().split())
 
 
 def test_free_of_a_foreign_pointer_is_a_crash(y):

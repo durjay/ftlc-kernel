@@ -46,7 +46,7 @@ Starting a new binary instead of loading it would add about 100 ms per cell on m
 
 ## Running a cell
 
-| | macOS arm64 | Linux x86-64 |
+| | macOS arm64 | Linux x86-64 and arm64 |
 |---|---|---|
 | Load | Copy segments, rebase, bind | Copy segments; a `-pie` program relocates itself |
 | Enter | Call the entry point | Build arguments and auxiliary vector on a stack, then jump |
@@ -236,8 +236,9 @@ In both cases, using a variable whose class was redefined with another layout is
 - Function-local `static`s, `rand()` and the format settings of `std::cout` start over in each cell.
 - Replaced variables are leaked, since something may still point at them. `%reset` frees everything.
 - The loaders rely on details of the executables FTLC writes. The macOS one stops with an error on a layout it does not know.
-- On Linux, the speed has not been measured. Inside a cell, `sudo` does not work there.
-- Linux arm64, Windows and the browser are not supported yet: each needs [a loader of its own](../CONTRIBUTING.md#another-platform). FTLC has no version for Intel Macs.
+- On Linux, the speed has only been measured in a virtual machine with Arm on an Apple silicon Mac: about 20 ms for a small cell at `-O1`. Inside a cell, `sudo` does not work there.
+- On arm64 Linux, FTLC itself is still experimental, and only systems with 4 KB pages have been tested; the loader is written for 16 and 64 KB too.
+- Windows and the browser are not supported yet: each needs [a loader of its own](../CONTRIBUTING.md#another-platform). FTLC has no version for Intel Macs.
 
 ## Agents
 

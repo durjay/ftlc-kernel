@@ -2,7 +2,7 @@
 //
 // FTLC has no shared libraries, so a cell is an ordinary executable that the runner maps by hand and enters.
 // A cell "exits" back into the runner while its image, heap and threads stay alive. The platform files say how:
-// runner_macos.h (Mach-O, arm64) and runner_linux.h (ELF, x86-64).
+// runner_macos.h (Mach-O, arm64) and runner_linux.h (ELF, x86-64 and arm64).
 //
 // Every cell runs in a fork of the session. The parent keeps the state from before the cell; if the cell
 // crashes or is killed (interrupt), the parent carries on and the session is unchanged. On success the child
@@ -26,7 +26,12 @@
 #include <time.h>
 #include <unistd.h>
 
-#define TABLE ((void*)0x200000000000)  // keep in step with prelude.hpp
+// Keep in step with prelude.hpp. Some arm64 Linux kernels have only 39 bits of addresses.
+#if defined __linux__ && defined __aarch64__
+#define TABLE ((void*)0x2000000000)
+#else
+#define TABLE ((void*)0x200000000000)
+#endif
 #define SLOTS 65536
 struct slot { void* p; uint64_t type; uint64_t live; uint64_t pad; };
 struct table { void* fn[512]; struct slot slot[SLOTS]; };

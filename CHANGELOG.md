@@ -2,6 +2,11 @@
 
 Changes that users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com), the versions [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+- Linux on Arm (arm64)
+- On Linux, a crash no longer waits for the system's crash reporter: 11 ms instead of a second on Ubuntu
+
 ## 0.1.0 (2026-12-31)
 
 The first public version.

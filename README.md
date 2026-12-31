@@ -21,7 +21,7 @@ stays alive, and shows its result before you have let go of the key. For people 
 
 ## Install
 
-You need an Apple silicon Mac or x86-64 Linux, Python 3.12 or later, and a C compiler (`cc`).
+You need an Apple silicon Mac or Linux (x86-64 or Arm), Python 3.12 or later, and a C compiler (`cc`).
 
 ```sh
 curl -fsSL https://ftlc.sh | bash                      # the FTLC compiler
@@ -89,7 +89,7 @@ Cells run with your full rights, so use a [sandbox](docs/design.md#sandbox) for 
 - With FTLC releases up to 0.5.9, a variable that holds a `std::function`, a `shared_ptr` or an object with virtual functions lasts for one cell. The
   kernel says so when it happens. [Why](docs/design.md#values-that-hold-code)
 - A rollback covers memory, not files or the network.
-- It runs on Apple silicon Macs and x86-64 Linux today. Linux on Arm and Windows are open, and [help is welcome](CONTRIBUTING.md#another-platform). Intel Macs
+- It runs on Apple silicon Macs and on Linux, x86-64 and Arm. Windows is open, and [help is welcome](CONTRIBUTING.md#another-platform). Intel Macs
   need a version of FTLC first. [All limits](docs/design.md#limits)
 
 ## Documentation

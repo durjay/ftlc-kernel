@@ -1,5 +1,5 @@
-// Linux x86-64: an FTLC program built with -pie is a static ELF file that relocates itself and sets up its own thread
-// register (%fs), so loading is mapping it and entering it like the kernel would: with argc, argv, the environment and
+// Linux, x86-64 and arm64: an FTLC program built with -pie is a static ELF file that relocates itself and sets up its own
+// thread register (%fs, tpidr_el0), so loading is mapping it and entering it like the kernel would: with argc, argv, the environment and
 // the auxiliary vector on the stack.
 //
 // Its system calls are inlined, so nothing can be bound. A seccomp filter turns two of them into SIGSYS, only when they
@@ -7,7 +7,7 @@
 //   exit_group        ends the cell and returns to the runner
 //   ioctl(1|2, TCGETS) says "a terminal", which makes output line-buffered, so it streams
 //
-// While a cell runs, %fs is the cell's. glibc finds errno, its malloc caches and more through %fs, so callbacks and the
+// While a cell runs, the thread register is the cell's. glibc finds errno, its malloc caches and more through it, so callbacks and the
 // signal handler must not call into it. That is also why the session heap below is not glibc's.
 #include <dirent.h>
 #include <elf.h>
@@ -20,19 +20,62 @@
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <ucontext.h>
-#ifndef __x86_64__
-#error "the Linux loader is for x86-64 only"
-#endif
 
+// ---- what depends on the processor. Cell images live in [IMAGES, IMAGES_END).
+#if defined __x86_64__
 #define CALLBACK static __attribute__((force_align_arg_pointer))
-#define IMAGES 0x210000000000ul        // cell images live in [IMAGES, IMAGES_END)
+#define IMAGES 0x210000000000ul
 #define IMAGES_END 0x220000000000ul
-
+#define MACHINE EM_X86_64
+#define AUDIT_ARCH AUDIT_ARCH_X86_64
+#define RESULT(uc) ((uc)->uc_mcontext.gregs[REG_RAX])
+#define ARG0(uc) ((uc)->uc_mcontext.gregs[REG_RDI])
+#define ARG2(uc) ((uc)->uc_mcontext.gregs[REG_RDX])
 static inline long raw(long n, long a, long b, long c, long d, long e, long f) {
     register long r10 __asm__("r10") = d, r8 __asm__("r8") = e, r9 __asm__("r9") = f;
     __asm__ volatile("syscall" : "+a"(n) : "D"(a), "S"(b), "d"(c), "r"(r10), "r"(r8), "r"(r9) : "rcx", "r11", "memory");
     return n;
 }
+static long thread_register(void) {
+    long v;
+    raw(SYS_arch_prctl, 0x1003, (long)&v, 0, 0, 0, 0);        // ARCH_GET_FS
+    return v;
+}
+static void set_thread_register(long v) { raw(SYS_arch_prctl, 0x1002, v, 0, 0, 0, 0); }
+static _Noreturn void jump(uint64_t* sp, uint64_t to) {
+    __asm__ volatile("mov %0, %%rsp\n\txor %%edx, %%edx\n\txor %%ebp, %%ebp\n\tjmp *%1" : : "r"(sp), "a"(to) : "memory", "rdx");
+    __builtin_unreachable();
+}
+#elif defined __aarch64__
+#define CALLBACK static
+#define IMAGES 0x2100000000ul          // low enough for kernels with 39-bit addresses
+#define IMAGES_END 0x3000000000ul
+#define MACHINE EM_AARCH64
+#define AUDIT_ARCH AUDIT_ARCH_AARCH64
+#define RESULT(uc) ((uc)->uc_mcontext.regs[0])
+#define ARG0(uc) ((uc)->uc_mcontext.regs[0])
+#define ARG2(uc) ((uc)->uc_mcontext.regs[2])
+static inline long raw(long n, long a, long b, long c, long d, long e, long f) {
+    register long x8 __asm__("x8") = n, x0 __asm__("x0") = a, x1 __asm__("x1") = b, x2 __asm__("x2") = c;
+    register long x3 __asm__("x3") = d, x4 __asm__("x4") = e, x5 __asm__("x5") = f;
+    __asm__ volatile("svc 0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5) : "memory", "cc");
+    return x0;
+}
+static long thread_register(void) {
+    long v;
+    __asm__ volatile("mrs %0, tpidr_el0" : "=r"(v));
+    return v;
+}
+static void set_thread_register(long v) { __asm__ volatile("msr tpidr_el0, %0" : : "r"(v) : "memory"); }
+static _Noreturn void jump(uint64_t* sp, uint64_t to) {
+    register uint64_t x16 __asm__("x16") = to;
+    __asm__ volatile("mov sp, %0\n\tmov x0, 0\n\tmov x29, 0\n\tmov x30, 0\n\tbr %1" : : "r"(sp), "r"(x16) : "memory", "x0", "x30");
+    __builtin_unreachable();
+}
+#else
+#error "the Linux loader is for x86-64 and arm64"
+#endif
+
 static long raw_io(long nr, int fd, const void* p, size_t n) {
     long r;
     do r = raw(nr, fd, (long)p, (long)n, 0, 0, 0); while (r == -4);  // EINTR
@@ -84,7 +127,7 @@ static struct seg* seg_of(void* p) {
 static void* large(size_t n, size_t align) {
     size_t off = align > HEAD ? align : HEAD;
     if (off >= SEG || n > (1ul << 46)) return 0;
-    size_t total = (off + n + 4095) & ~4095ul;
+    size_t total = (off + n + 65535) & ~65535ul;
     struct seg* s = map_aligned(total);
     if (!s) return 0;
     s->magic = OURS, s->size = total - off, s->mapped = total, s->first = off, s->cls = -1;
@@ -160,21 +203,19 @@ static void heap_table(void** fn) {
 
 // ---- leaving a cell
 static sigjmp_buf cell_exit;
-static long cell_tid, host_fs;
-#define ARCH_SET_FS_ 0x1002
-#define ARCH_GET_FS_ 0x1003
-static void on_sigsys(int sig, siginfo_t* si, void* uc) {
-    greg_t* r = ((ucontext_t*)uc)->uc_mcontext.gregs;
+static long cell_tid, host_thread;
+static void on_sigsys(int sig, siginfo_t* si, void* context) {
+    ucontext_t* uc = context;
     (void)sig;
     if (si->si_syscall == SYS_ioctl) {
-        memset((void*)r[REG_RDX], 0, 36);                     // the kernel's struct termios
-        r[REG_RAX] = 0;
+        memset((void*)ARG2(uc), 0, 36);                       // the kernel's struct termios
+        RESULT(uc) = 0;
         return;
     }
     // A thread, or a process the cell forked: it really exits.
-    if (raw(SYS_gettid, 0, 0, 0, 0, 0, 0) != cell_tid) raw_exit((int)r[REG_RDI]);
-    raw(SYS_arch_prctl, ARCH_SET_FS_, host_fs, 0, 0, 0, 0);   // from here on glibc works again
-    cell_code = (int)r[REG_RDI];
+    if (raw(SYS_gettid, 0, 0, 0, 0, 0, 0) != cell_tid) raw_exit((int)ARG0(uc));
+    set_thread_register(host_thread);                         // from here on glibc works again
+    cell_code = (int)ARG0(uc);
     siglongjmp(cell_exit, 1);
 }
 
@@ -183,7 +224,7 @@ typedef uint64_t entry_fn;
 static uint64_t next_image = IMAGES;
 static Elf64_auxv_t aux[64];
 static int n_aux;
-static uint64_t image_phdr, image_phnum;
+static uint64_t image_phdr, image_phnum, page;
 
 static entry_fn load(const char* path, const char** err) {
     int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -193,15 +234,15 @@ static entry_fn load(const char* path, const char** err) {
     close(fd);
     if (f == MAP_FAILED) return *err = "cannot map the cell image", 0;
     Elf64_Ehdr* h = (void*)f;
-    if (memcmp(h->e_ident, ELFMAG, SELFMAG) || h->e_type != ET_DYN || h->e_machine != EM_X86_64)
-        return *err = "not a position-independent x86-64 ELF file (is -pie missing?)", 0;
+    if (memcmp(h->e_ident, ELFMAG, SELFMAG) || h->e_type != ET_DYN || h->e_machine != MACHINE)
+        return *err = "not a position-independent ELF file for this processor (is -pie missing?)", 0;
     Elf64_Phdr* ph = (void*)(f + h->e_phoff);
     uint64_t end = 0;
     for (int i = 0; i < h->e_phnum; ++i) {
         if (ph[i].p_type == PT_INTERP) return *err = "unexpected ELF layout (FTLC version?)", 0;
         if (ph[i].p_type == PT_LOAD && ph[i].p_vaddr + ph[i].p_memsz > end) end = ph[i].p_vaddr + ph[i].p_memsz;
     }
-    end = (end + 4095) & ~4095ul;
+    end = (end + page - 1) & -page;
     if (!end || next_image + end + 65536 > IMAGES_END) return *err = "out of address space for cell images", 0;
     uint8_t* m = mmap((void*)next_image, end, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
     if (m != (void*)next_image) return *err = "the address range for cell images is taken", 0;
@@ -210,9 +251,10 @@ static entry_fn load(const char* path, const char** err) {
         if (ph[i].p_type == PT_LOAD) memcpy(m + ph[i].p_vaddr, f + ph[i].p_offset, ph[i].p_filesz);
     for (int i = 0; i < h->e_phnum; ++i)
         if (ph[i].p_type == PT_LOAD && !(ph[i].p_flags & PF_W)) {
-            uint64_t a = ph[i].p_vaddr & ~4095ul, b = (ph[i].p_vaddr + ph[i].p_memsz + 4095) & ~4095ul;
+            uint64_t a = ph[i].p_vaddr & -page, b = (ph[i].p_vaddr + ph[i].p_memsz + page - 1) & -page;
             if (mprotect(m + a, b - a, PROT_READ | (ph[i].p_flags & PF_X ? PROT_EXEC : 0)))
                 return *err = "mprotect refused executable memory", 0;
+            if (ph[i].p_flags & PF_X) __builtin___clear_cache((char*)m + a, (char*)m + b);
         }
     image_phdr = (uint64_t)m + h->e_phoff, image_phnum = h->e_phnum;
     uint64_t entry = (uint64_t)m + h->e_entry;
@@ -242,8 +284,7 @@ static __attribute__((noinline)) void enter(entry_fn go, const char* path) {
         sp[k++] = t, sp[k++] = v;
     }
     sp[k++] = AT_NULL, sp[k++] = 0;
-    __asm__ volatile("mov %0, %%rsp\n\txor %%edx, %%edx\n\txor %%ebp, %%ebp\n\tjmp *%1" : : "r"(sp), "a"(go) : "memory", "rdx");
-    __builtin_unreachable();
+    jump(sp, go);
 }
 static int threads(void) {
     int n = 0;
@@ -258,9 +299,12 @@ static void platform_init(void) {
     Elf64_auxv_t a;
     while (n_aux < 64 && read(fd, &a, sizeof a) == sizeof a && a.a_type != AT_NULL) aux[n_aux++] = a;
     close(fd);
-    raw(SYS_arch_prctl, ARCH_GET_FS_, (long)&host_fs, 0, 0, 0, 0);
-    struct rlimit none = {0, 0};
-    setrlimit(RLIMIT_CORE, &none);                            // a crash is a normal event here
+    host_thread = thread_register();
+    page = (uint64_t)sysconf(_SC_PAGESIZE);
+    // A crash is a normal event here. With a limit of 0, Linux still starts a crash reporter such as Ubuntu's, which takes a
+    // second; 1 means no core dump at all (see do_coredump in the kernel).
+    struct rlimit none = {1, 1};
+    setrlimit(RLIMIT_CORE, &none);
     struct sigaction sa = {0};
     sa.sa_sigaction = on_sigsys, sa.sa_flags = SA_SIGINFO | SA_NODEFER;
     sigaction(SIGSYS, &sa, 0);
@@ -269,7 +313,7 @@ static void platform_init(void) {
 #define SAME(v, yes, no) BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, v, yes, no)
 #define ATLEAST(v, yes, no) BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, v, yes, no)
     struct sock_filter code[] = {
-        LOAD(FIELD(arch)), SAME(AUDIT_ARCH_X86_64, 0, 12),
+        LOAD(FIELD(arch)), SAME(AUDIT_ARCH, 0, 12),
         LOAD(FIELD(instruction_pointer) + 4),
         ATLEAST((unsigned)(IMAGES >> 32), 0, 10), ATLEAST((unsigned)(IMAGES_END >> 32), 9, 0),
         LOAD(FIELD(nr)), SAME(SYS_exit_group, 6, 0), SAME(SYS_ioctl, 0, 6),

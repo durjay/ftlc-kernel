@@ -149,6 +149,8 @@ This is also the way to libraries that FTLC cannot link: `%%clang++ -framework A
 
 - **Jupyter does not list C++23 (FTLC).** It runs in another environment than ftlc-kernel. Run `ftlc-kernel install` in the one with ftlc-kernel, and reload the page.
 - **The first cell says that FTLC or `cc` is missing.** Install it and run the cell again; the notebook can stay open.
+- **pip cannot build `quickjs` on Linux.** There is no ready-made package of it for Arm, so pip compiles it. Install Python's headers first, with
+  `sudo apt install python3-dev` on Ubuntu and Debian. Without `[languages]`, everything but the JavaScript and Lua cells works.
 - **`ftlc-kernel: command not found`.** Activate the environment you installed it in.
 - **Numbers cannot be dragged.** The extension is new to a JupyterLab that was already open: reload the page.
 - **A variable "lived only in that cell".** Its type holds code, such as a `std::function`. [Why](design.md#values-that-hold-code)

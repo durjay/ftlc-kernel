@@ -38,7 +38,6 @@ when it ends. [Running a cell](docs/design.md#running-a-cell) explains the two t
 
 | Platform | What it takes |
 |---|---|
-| Linux on Arm | The nearest one. `runner_linux.h` with the registers, system calls and relocations of arm64 |
 | Windows on x86-64 | A new loader for its executables, and another way back after a crash, as Windows has no `fork` |
 | Browser | FTLC runs as WebAssembly, but a page has neither processes nor `fork`, so this needs a design first |
 | Intel Mac | An FTLC for it, which does not exist |
