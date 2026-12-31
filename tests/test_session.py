@@ -305,6 +305,16 @@ def test_same_text_in_several_cells(z):
     z("v[0](1)", "runtime_error")
 
 
+def test_kept_lambda_with_math_functions(z):
+    """The next cell may bring <cmath> in, for its result or because the user asks. The lambda must stay the same one."""
+    for body, want in (("sin(x)", "sin(4.0)"), ("pow(x, 2)", "16.0"), ("abs(-x)", "4.0"), ("floor(x)", "4.0")):
+        z(f"std::function<double(double)> f = [](double x) {{ return {body}; }};")
+        assert z(f"f(4) == {want}") == "true"
+        z("#include <cmath>\ndouble y = f(4);"); assert z(f"y == {want}") == "true"
+    z("double sin(double x, int k) { return x * k; }")
+    z("f = [](double x) { return sin(x, 2); };"); assert z("f(4) == 8") == "true"
+
+
 def test_suspended_generator_and_exception(z):
     z("#include <generator>\n#include <exception>\nstd::generator<int> count(int n) { for (int i = 0; i < n; ++i) co_yield i; }\nauto g = count(5); auto i = g.begin(); std::exception_ptr ep = std::make_exception_ptr(std::runtime_error(\"kept\"));")
     z("++i;"); assert z("++i; *i") == "2"

@@ -11,6 +11,7 @@
 #include <cxxabi.h>
 #include <utility>
 #include <iostream>
+#include <cmath>       // always: FTLC names a lambda after what the names in it mean, and sin(x) means another function without it
 #include <cstdio>
 #include <cstring>
 #include <ftl/debug.h>
