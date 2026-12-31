@@ -70,6 +70,29 @@ def test_up_to_the_crash(s):
     assert "bad" in r.error and steps(r) == [(1, dict(x=1))]
 
 
+def test_a_part_of_the_steps(s):
+    code = "int n = 27, steps = 0; char c = 'a';\nwhile (n != 1) {\n  n = n % 2 ? 3 * n + 1 : n / 2;\n  ++steps;\n}\nc = 'b';"
+    r = replay.record(s, code)
+    def lines(**kw): return r.text(code, **kw).split("\n")
+    assert lines(first=-2)[1:] == ["  224. line 4: steps = 111", "  225. line 6: c = 'b'", "after step 225: n = 1, steps = 111, c = 'b'"]
+    assert lines(first=4, last=5)[1:] == ["  4. line 4: steps = 1", "  5. line 3: n = 41", "after step 5: n = 41, steps = 1, c = 'a'"]
+    got = lines(find="n > 9000", most=4)
+    assert got[1:3] == ["n changes 112x; n > 9000 holds after 1 of these changes", "  155. line 3: n = 9232"] and "steps = 76" in got[3]
+    got = lines(find="steps", most=4)
+    assert got[1] == "steps changes 112x" and got[4] == "  ... 108 more ..." and got[-1].startswith("after step 224:") and len(got) == 8
+    assert lines(find="steps", first=1, last=4)[1] == "steps changes 2x in steps 1 to 4"
+    for what in ("c = b", "c == 'b'", "c != 'a'"): assert "holds after 1 " in lines(find=what)[1]
+    assert "holds after none" in lines(find="n < 0")[1] and len(lines(find="n < 0")) == 2
+    for kw, why in ((dict(find="m"), "no step changes m. These change: n, steps, c"), (dict(find="n > x"), "x is not a number"), (dict(first=300), "the run has 225"), (dict(first=9, last=3), "no steps from 9 to 3")):
+        with pytest.raises(ValueError, match=why): r.text(code, **kw)
+
+
+def test_the_last_change_before_a_crash(s):
+    code = "vector<int> a{5, 0, 2}; int total = 0;\nfor (int i = 0; i < 3; ++i) {\n  total += a[i];\n  if (a[i] == 0) *(int*)8 = 1;\n}"
+    text = replay.record(s, code).text(code, find="total", first=-1)
+    assert "SIGSEGV" in text and "total = 5" in text and "i = 1" in text
+
+
 def test_an_endless_loop_stops_at_the_limit(s):
     r = replay.record(s, "long i = 0; while (true) i++;")
     assert r.full and r.status == "ok" and len(r.steps) == replay.STEPS and steps(r)[-1] == (1, dict(i=replay.STEPS - 1)) and "the limit" in r.text("")

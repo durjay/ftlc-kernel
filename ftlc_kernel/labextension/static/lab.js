@@ -406,8 +406,8 @@
         const m = /^\s*(.+?)\s*(?:(==|!=|<=|>=|=|<|>)\s*(.+?)\s*)?$/.exec(this.find.value), bad = t => { this.find.setCustomValidity(t), this.find.reportValidity(); };
         const v = m && this.vars.get(m[1]);
         if (!v) return bad(m ? `there is no variable ${m[1]} here` : "a variable, or a condition such as n > 1000");
-        const [, , op, right] = m, num = right !== undefined && right.trim() !== "" && isFinite(Number(right)) ? Number(right) : null, word = right?.replace(/^(["'])(.*)\1$/, "$2");
-        const test = { undefined: () => true, "=": x => num !== null && typeof x === "number" ? x === num : String(x) === word, "!=": x => num !== null && typeof x === "number" ? x !== num : String(x) !== word,
+        const [, , op, right] = m, num = right !== undefined && right.trim() !== "" && isFinite(Number(right)) ? Number(right) : null, bare = x => String(x).replace(/^(["'])(.*)\1$/, "$2"), word = bare(right);
+        const test = { undefined: () => true, "=": x => num !== null && typeof x === "number" ? x === num : bare(x) === word, "!=": x => num !== null && typeof x === "number" ? x !== num : bare(x) !== word,
                        "<": x => typeof x === "number" && x < num, "<=": x => typeof x === "number" && x <= num, ">": x => typeof x === "number" && x > num, ">=": x => typeof x === "number" && x >= num }[op === "==" ? "=" : op];
         if (op && /[<>]/.test(op) && num === null) return bad(`${right} is not a number`);
         const hits = v.at.filter((_, i) => test(v.values[i]));

@@ -81,7 +81,8 @@ pip install "ftlc-kernel[mcp]"
 claude mcp add ftlc -- "$(which ftlc-kernel)" mcp      # or this command in any other MCP client
 ```
 
-It can run code, try many values of a number at once, search for the input that gives a wanted result, and replay every change of every variable.
+It can run code, try many values of a number at once, search for the input that gives a wanted result, and replay a run: when did `total` last change
+before the crash, and what was everything else then?
 Cells run with your full rights, so use a [sandbox](docs/design.md#sandbox) for an agent you do not watch.
 
 ## Good to know

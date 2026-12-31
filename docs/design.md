@@ -247,6 +247,7 @@ In both cases, using a variable whose class was redefined with another layout is
 | Tool | Does |
 |---|---|
 | `run(code, timeout_seconds = 30)` | Runs a cell. Answers with the status, output, value, diagnostics and a suggested fix; PNG, JPEG, GIF and WebP come as images |
+| `replay(code, show = 40, find, first, last)` | [Every step](#replay) of a run: a summary and the first and last steps, or those that `find` (`total`, `total > 1000`) or `first` and `last` name, with the state after them. Calls with the same code look at the same run until the session changes |
 | `variables()` | Name and value of every live variable |
 | `reset()` | Starts over |
 

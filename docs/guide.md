@@ -139,7 +139,7 @@ This is also the way to libraries that FTLC cannot link: `%%clang++ -framework A
 | `run` | Runs a cell: output, value, diagnostics and a suggested fix |
 | `try_values` | Runs a cell for many values of a number |
 | `find_value` | Finds the value that gives a wanted result |
-| `replay` | Lists every change of every variable, up to a crash |
+| `replay` | Lists every change of every variable, up to a crash. Or only some: those of `total`, those where `total > 1000`, steps 120 to 150, and the state then |
 | `variables` | Shows the live variables |
 | `reset` | Starts over |
 

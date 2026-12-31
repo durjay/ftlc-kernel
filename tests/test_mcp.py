@@ -50,6 +50,13 @@ def test_many_values():
         assert "no value that was tried" in (await call("find_value", code="double x = 3.0; x * x", target=-7, name="x"))[1]
         bad, text = await call("replay", code="int n = 3; while (n > 0) n--;")
         assert not bad and text.startswith("4 steps") and "2. line 1: n = 2" in text
+        code = "int r = int(chrono::steady_clock::now().time_since_epoch().count() % 1000000007); r += k;"
+        _, one = await call("replay", code=code, first=-1)
+        assert one == (await call("replay", code=code, first=-1))[1] and "after step 2: r = " in one           # the same run
+        await run(c, "k = 2;")
+        assert one != (await call("replay", code=code, first=-1))[1]
+        bad, text = await call("replay", code=code, find="q")
+        assert bad and "These change: r" in text
         bad, text = await call("try_values", code="double x = 3; k * x", name="y", low=0, high=4)
         assert bad and "it does for: x" in text
         assert "k = 2" == (await c.call_tool("variables", {})).content[0].text

@@ -14,6 +14,7 @@ STEPS, ROOM = 50_000, 1 << 25
 ASSIGN = {"=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<="}
 WORDS = set("if else for while do switch case default return break continue goto throw try catch using typedef static_assert co_return co_yield co_await new delete "
             "sizeof decltype requires noexcept alignas operator const constexpr auto true false nullptr".split())
+CONDITION = re.compile(r"\s*(.+?)\s*(?:(==|!=|<=|>=|=|<|>)\s*(.+?)\s*)?", re.S)     # as in the search field of JupyterLab, see lab.js
 STREAMS = {"cout", "cerr", "cin", "clog", "std"}
 
 
@@ -48,24 +49,62 @@ class Replay:
         return dict(steps=len(self.steps), full=self.full, status=self.status, error=self.error,
                     lines=[dict(r, values=[[plain(v) for v in vs] for vs in r["values"]]) for r in self.lines()])
 
-    def text(self, code: str, most: int = 40) -> str:
-        """For an agent: what each line did, then the steps in order."""
+    def after(self, k: int) -> dict:
+        """The last value of every variable up to step k, counted from 0. Variables of one name count as one."""
+        out: dict = {}
+        for site, values in self.steps[:k + 1]: out.update(zip(self.sites[site].names, values))
+        return out
+
+    def find(self, what: str) -> tuple[str, list[int], list[int]]:
+        """what: a variable, or a condition such as n > 1000. The variable, the steps that changed it, and those of them where it holds."""
+        name, op, right = CONDITION.fullmatch(what).groups() if what.strip() else ("", None, None)
+        at = [(k, v) for k, (site, values) in enumerate(self.steps) for n, v in zip(self.sites[site].names, values) if n == name]
+        if not at: raise ValueError(f"no step changes {name or 'that'}. These change: " + ", ".join(dict.fromkeys(n for site, _ in self.steps for n in self.sites[site].names)))
+        number = None
+        for kind in (float, int):                            # an int if it is one: a double would round large ones
+            try: number = kind(right or "")
+            except ValueError: pass
+        if op in ("<", "<=", ">", ">=") and number is None: raise ValueError(f"{right} is not a number")
+        def bare(x): return re.sub(r"""^(["'])(.*)\1$""", r"\2", str(x), flags=re.S)      # a char has quotes
+        def holds(v):
+            counts = number is not None and isinstance(v, (int, float))
+            if op in ("=", "=="): return v == number if counts else bare(v) == bare(right)
+            if op == "!=": return v != number if counts else bare(v) != bare(right)
+            return op is None or counts and {"<": v < number, "<=": v <= number, ">": v > number, ">=": v >= number}[op]
+        return name, [k for k, _ in at], [k for k, v in at if holds(v)]
+
+    def text(self, code: str, most: int = 40, find: str = "", first: int | None = None, last: int | None = None) -> str:
+        """For an agent: what each line did, then the steps in order. Or only the steps that `find` names, from `first` to `last`; these count
+        from 1, or with a minus from the end."""
         def say(v): return f"{v:.6g}" if isinstance(v, float) else str(v)
+        def listed(which):
+            half = most // 2 if len(which) > most else len(which)
+            for i, k in enumerate(which):
+                if half <= i < len(which) - half: continue
+                if i and i == len(which) - half: yield f"  ... {i - half} {'more' if find else 'steps'} ..."
+                site, values = self.steps[k]
+                yield f"  {k + 1}. line {self.sites[site].line}: " + ", ".join(f"{a} = {say(v)}" for a, v in zip(self.sites[site].names, values))
         source, out = code.split("\n"), [f"{len(self.steps)} steps" + (" (stopped there: the limit)" if self.full else "") + (f"; then {self.error}" if self.error else "")]
+        n = len(self.steps)
+        if find or first is not None or last is not None:
+            def place(x, other): return other if x is None else max(0, n + x if x < 0 else x - 1)
+            a, b = place(first, 0), place(last, n - 1)
+            if a > b or a >= n: raise ValueError(f"there are no steps from {first if first is not None else 1} to {last if last is not None else n}: the run has {n}")
+            which = range(a, min(b + 1, n))
+            if find:
+                name, changes, hits = self.find(find)
+                inside, which = [k for k in changes if k in which], [k for k in hits if k in which]
+                where = "" if first is None and last is None else f" in steps {a + 1} to {min(b + 1, n)}"
+                out.append(f"{name} changes {len(inside)}x{where}" + ("" if find.strip() == name else f"; {find.strip()} holds after {len(which) or 'none'} of these changes"))
+            out += listed(which)
+            if which: out.append(f"after step {which[-1] + 1}: " + ", ".join(f"{k} = {say(v)}" for k, v in self.after(which[-1]).items()))
+            return "\n".join(out)
         for r in self.lines():
             for n, vs in zip(r["names"], r["values"]):
                 numbers = [v for v in vs if isinstance(v, (int, float)) and v == v]
                 span = f", from {say(min(numbers))} to {say(max(numbers))}" if len(numbers) > 2 else ""
                 out.append(f"line {r['line']}: {n} {len(vs)}x{span}, last {say(vs[-1])}    | {source[r['line'] - 1].strip()[:80] if r['line'] <= len(source) else ''}")
-        n = len(self.steps)
-        shown = range(n) if n <= most else [*range(most // 2), *range(n - most // 2, n)]
-        last = -1
-        for k in shown:
-            if k != last + 1: out.append(f"  ... {k - last - 1} steps ...")
-            site, values = self.steps[k]
-            out.append(f"  {k + 1}. line {self.sites[site].line}: " + ", ".join(f"{a} = {say(v)}" for a, v in zip(self.sites[site].names, values)))
-            last = k
-        return "\n".join(out)
+        return "\n".join([*out, *listed(range(len(self.steps)))])
 
 
 class Reader:

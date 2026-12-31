@@ -72,6 +72,7 @@ class Server:
     def __init__(self):
         self.session: Session | None = None
         self.lock = anyio.Lock()         # one cell at a time
+        self.replayed = None             # the last run of replay: its code and steps, until the session changes
 
     def close(self):
         if self.session: self.session.close()
@@ -127,6 +128,7 @@ class Server:
 
         def work(s):
             nonlocal r
+            self.replayed = None
             r = s.execute(code, lambda name, t: text[name].add(t), display, on_rich=lambda x: display(f"text/plain;{type(x).__name__.lower()}", x.text().encode()))
         late = await self.use(work, max(0.1, min(timeout_seconds, 3600)))
         if late and r.status == "interrupted": r.error = dict(name="Timeout", message=f"stopped after {timeout_seconds:g} s; {r.error['message']}")
@@ -173,13 +175,21 @@ class Server:
             return f"{f.where.name} = {f.text} gives {f.got:.10g}" + ("" if f.reached else f"; no value that was tried gets to {target:g}") + f" ({f.runs} runs)"
         return await self.explore(work)
 
-    async def replay(self, code: str, show: int = 40) -> str:
+    async def replay(self, code: str, show: int = 40, find: str = "", first: int | None = None, last: int | None = None) -> str:
         """Run C++ or %%py code and get every step: each statement that changed a variable, its line and the new value.
 
         For finding out where a loop or a function goes wrong, without adding prints. First comes a summary for each line (how often, from
         where to where, the last value), then `show` steps from the start and the end. A crash or endless loop shows the steps up to it.
-        The session stays as it was. At most 50,000 steps are recorded."""
-        return await self.explore(lambda s: replay.record(s, code).text(code, max(2, min(show, 400))))
+        The session stays as it was. At most 50,000 steps are recorded.
+
+        To look closer, call again with the same code and `find`, a variable ("total": each step that changed it) or a condition
+        ("total > 1000", "a[2] == 0": the changes after which it holds), and/or the steps from `first` to `last`, by their numbers or from the
+        end (first=-20: the last 20). Then the answer ends with the value of every variable after the last step shown, so last=120 with
+        first=120 tells the state at step 120. This looks at the same run, without running the code again, until run or reset is called."""
+        def work(s):
+            if not self.replayed or self.replayed[0] != code: self.replayed = (code, replay.record(s, code))
+            return self.replayed[1].text(code, max(2, min(show, 400)), find, first, last)
+        return await self.explore(work)
 
     async def variables(self) -> str:
         """The name and current value of every live variable of the session."""
@@ -190,6 +200,7 @@ class Server:
 
     async def reset(self) -> str:
         """Start over: forget every variable, definition and include of the session."""
+        self.replayed = None
         await self.use(lambda s: s.reset(), 10)
         return "the session is empty"
 
