@@ -41,7 +41,7 @@ def test_plot(kc):
 def test_sql(kc):
     r, m = run(kc, "%%sql\nselect value * 2 as twice from v where value > 1")
     data = dict(m)["display_data"]["data"]
-    assert r["status"] == "ok" and "<th>twice</th>" in data["text/html"] and "(1 row)" in data["text/plain"]
+    assert r["status"] == "ok" and ">twice</th>" in data["text/html"] and "(1 row)" in data["text/plain"]
     r, m = run(kc, "%%sql\nselect nope")
     assert r["ename"] == "SQLError" and "nope" in "".join(r["traceback"])
     assert kc._recv_reply(kc.is_complete("%%lua\nif x then"), timeout=10)["content"]["status"] == "complete"

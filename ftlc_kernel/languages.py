@@ -37,15 +37,17 @@ class Table:
         if self.count is None: return f"the first {shown} rows"
         return f"{self.count:,} row{'s' * (self.count != 1)}" + (f", the first {shown} shown" if self.count > shown else "")
 
+    def _numbers(self): return [all(isinstance(r[k], (int, float, type(None))) for r in self.rows) for k in range(len(self.columns))]
+
     def html(self) -> str:
         def td(v): return f'<td style="text-align: {"right" if isinstance(v, (int, float)) else "left"}{"; opacity: 0.5" if v is None else ""}">{html.escape(self._cell(v))}</td>'
-        return ("<table><thead><tr>" + "".join(f"<th>{html.escape(c)}</th>" for c in self.columns) + "</tr></thead><tbody>"
+        return ("<table><thead><tr>" + "".join(f'<th style="text-align: {"right" if n else "left"}">{html.escape(c)}</th>' for c, n in zip(self.columns, self._numbers())) + "</tr></thead><tbody>"
                 + "".join("<tr>" + "".join(map(td, r)) + "</tr>" for r in self.rows) + f"</tbody></table><small>{self._rest(len(self.rows))}</small>")
 
     def text(self, most: int = 40) -> str:
         rows = [[self._cell(v).replace("\n", "\\n") for v in r] for r in self.rows[:most]]
         wide = [max(len(r[k]) for r in [self.columns, *rows]) for k in range(len(self.columns))]
-        right = [all(isinstance(r[k], (int, float, type(None))) for r in self.rows) for k in range(len(self.columns))]
+        right = self._numbers()
         def line(r): return "  ".join(v.rjust(w) if a else v.ljust(w) for v, w, a in zip(r, wide, right)).rstrip()
         return "\n".join([line(self.columns), "  ".join("-" * w for w in wide), *map(line, rows), f"({self._rest(len(rows))})"])
 

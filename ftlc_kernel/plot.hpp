@@ -129,6 +129,13 @@ template <class X, class Y> requires (__jup::Numbers<X> && __jup::Numbers<Y>) Fi
 }
 template <class Y> requires __jup::Numbers<Y> Figure bars(Y&& ys) { return __jup::in_order("bars", ys); }
 template <class X, class Y> requires ((__jup::Numbers<X> || __jup::Words<X>) && __jup::Numbers<Y>) Figure bars(X&& xs, Y&& ys) { return __jup::pairs("bars", xs, ys); }
+// The same with values in braces, as in bars({"Oslo", "Rome"}, {12, 19.5}).
+inline Figure plot(std::initializer_list<double> ys, std::string_view name = "") { return plot<const std::initializer_list<double>&>(ys, name); }
+inline Figure plot(std::initializer_list<double> xs, std::initializer_list<double> ys, std::string_view name = "") { return plot<const std::initializer_list<double>&, const std::initializer_list<double>&>(xs, ys, name); }
+inline Figure bars(std::initializer_list<double> ys) { return __jup::in_order("bars", ys); }
+inline Figure bars(std::initializer_list<double> xs, std::initializer_list<double> ys) { return __jup::pairs("bars", xs, ys); }
+inline Figure bars(std::initializer_list<std::string_view> xs, std::initializer_list<double> ys) { return __jup::pairs("bars", xs, ys); }
+template <class Y> requires __jup::Numbers<Y> Figure bars(std::initializer_list<std::string_view> xs, Y&& ys) { return __jup::pairs("bars", xs, ys); }
 
 // 1234567.8 -> "1,234,568"
 inline std::string group(double v) {

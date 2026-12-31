@@ -73,6 +73,8 @@ struct Color {
     }
     static const char* const names[] = {"ink", "muted", "paper", "blue", "orange", "aqua", "yellow", "magenta", "green", "violet", "red"};
     for (unsigned i = 0; i < 11; ++i) if (s == names[i]) { v = 0xff000000u | i; return; }
+    static const char* const also[][2] = {{"gray", "muted"}, {"grey", "muted"}, {"purple", "violet"}, {"pink", "magenta"}, {"cyan", "aqua"}, {"teal", "aqua"}, {"gold", "yellow"}, {"white", "#ffffff"}, {"black", "#000000"}};
+    for (auto& a : also) if (s == a[0]) { *this = Color(a[1]); return; }
     unsigned c = 0;
     bool good = s.size() == 7 && s[0] == '#';
     for (unsigned long i = 1; good && i < 7; ++i) {

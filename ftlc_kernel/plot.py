@@ -97,8 +97,10 @@ class Plot:
         if self.title: out.append(f'<text x="{left}" y="16" font-size="14" font-weight="600">{esc(self.title)}</text>')
         if o.get("xlabel"): out.append(f'<text x="{(left + WIDTH - RIGHT) / 2:.0f}" y="{high - 6}" text-anchor="middle">{esc(o["xlabel"])}</text>')
         if o.get("ylabel"): out.append(f'<text transform="translate(12 {(top + high - bottom) / 2:.0f}) rotate(-90)" text-anchor="middle">{esc(o["ylabel"])}</text>')
-        for v, s in zip(yt, yl):
-            out.append(f'<path d="M{left} {py(v):.1f}H{WIDTH - RIGHT}" stroke="{LINE}" stroke-opacity="{0.25 if v else 0.6}"/>'
+        said = [f"{y:,.4g}" if abs(y) < 1e4 else f"{y:,.0f}" if abs(y) < 1e7 else f"{y:.3g}" for _, y in self.good] if bars and not self.before and not self.family and len(self.good) <= 16 else []
+        if max(map(len, said), default=0) * 7 >= slot * sx - 4: said = []      # the values above the bars, where there is room for all; then they need no scale
+        for v, s in zip(yt, yl) if not said else [(0.0, "0")]:
+            out.append(f'<path d="M{left} {py(v):.1f}H{WIDTH - RIGHT}" stroke="{LINE}" stroke-opacity="{0.18 if v else 0.55}"/>'
                        f'<text x="{left - 8}" y="{py(v) + 4:.1f}" text-anchor="end">{s}</text>')
         for most in (10, 5, 2):                              # fewer where they are long
             xt = ticks(x0, x1, most, self.kind == "list") if self.good else []
@@ -122,6 +124,7 @@ class Plot:
             if run: runs.append(run)
             d = "".join("M" + "L".join(f"{px(x):.1f} {py(y):.1f}" for x, y in r) for r in runs)
             if d: out.append(f'<path d="{d}" fill="none" stroke-linejoin="round" stroke-linecap="round" {style}/>')
+            return runs
         if self.family:
             for p, color in self.family: line(p, f'stroke="{color}" stroke-width="1.5" stroke-opacity="0.8"')
         elif bars:
@@ -130,12 +133,21 @@ class Plot:
                 a, b = sorted((py(y), py(0)))
                 r = min(4, wide / 2, b - a)
                 d = f"M{px(x) - wide / 2:.1f} {py(0):.1f}" + (f"V{a + r:.1f}q0 {-r:.1f} {r:.1f} {-r:.1f}h{wide - 2 * r:.1f}q{r:.1f} 0 {r:.1f} {r:.1f}" if y >= 0 else f"V{b - r:.1f}q0 {r:.1f} {r:.1f} {r:.1f}h{wide - 2 * r:.1f}q{r:.1f} 0 {r:.1f} {-r:.1f}") + f"V{py(0):.1f}z"
-                out.append(f'<path d="{d}" fill="{BLUE}"/>')
+                out.append(f'<path d="{d}" fill="url(#bar)"/>')
+            out.append(f'<linearGradient id="bar" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="{top}" y2="{high - bottom}"><stop stop-color="{BLUE}"/><stop offset="1" stop-color="{BLUE}" stop-opacity=".7"/></linearGradient>')
+            if said: out += [f'<text x="{px(x):.1f}" y="{py(y) + (-6 if y >= 0 else 15):.1f}" text-anchor="middle" font-weight="600">{s}</text>' for (x, y), s in zip(self.good, said)]
             if self.before:                                  # where each bar ended before
                 out += [f'<path d="M{px(x) - wide / 2:.1f} {py(y):.1f}h{wide:.1f}" stroke="{LINE}" stroke-width="1.5"/>' for x, y in self.before.good]
         else:
             if self.before: line(self.before, f'stroke="{LINE}" stroke-opacity="0.85" stroke-width="1.5"')
-            line(self, f'stroke="{BLUE}" stroke-width="2"')
+            at = len(out)
+            runs = line(self, f'stroke="{BLUE}" stroke-width="2.25"')
+            if self.kind in ("curve", "list") and y0 <= 0 <= y1 and len(self.good) > 1:      # a veil down to zero, only where zero is in the picture: it says how much
+                zero, far = py(0), max(py(0) - top, high - bottom - py(0))
+                d = "".join(f"M{px(r[0][0]):.1f} {zero:.1f}L" + "L".join(f"{px(x):.1f} {py(y):.1f}" for x, y in r) + f"L{px(r[-1][0]):.1f} {zero:.1f}z" for r in runs if len(r) > 1)
+                stops = "".join(f'<stop offset="{t}" stop-color="{BLUE}" stop-opacity="{a}"/>' for t, a in ((0, .3), (.5, .02), (1, .3)))
+                name = f"veil{zero:.0f}-{far:.0f}"
+                out.insert(at, f'<linearGradient id="{name}" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="{zero - far:.1f}" y2="{zero + far:.1f}">{stops}</linearGradient><path d="{d}" fill="url(#{name})"/>')
         if self.kind in ("data", "list") and self.count <= 40 and not self.family:
             out += [f'<circle cx="{px(x):.1f}" cy="{py(y):.1f}" r="4" fill="{BLUE}"/>' for x, y in self.good]
         if self.before:

@@ -82,3 +82,20 @@ def test_odd_values(points, kind):
     p = of(points, kind)
     ET.fromstring(p.svg())
     assert not re.search(r'="[^"]*\b(nan|inf)\b', p.svg()) and p.text()
+
+
+def test_values_in_braces(run):
+    assert "Oslo: 12, Rome: 19.5" in run('bars({"Oslo", "Rome"}, {12, 19.5})').text()
+    assert "Oslo: 1, Rome: 2" in run('vector<int> n{1, 2}; bars({"Oslo", "Rome"}, n)').text()
+    assert run("bars({3, 1, 2})").count == 3 and run("plot({3, 1, 2})").points == [(0, 3), (1, 1), (2, 2)]
+    assert run("plot({0, 1, 5}, {3, 1, 2.5})").points == [(0, 3), (1, 1), (5, 2.5)]
+
+
+def test_what_is_drawn_says_how_much():
+    """A veil only down to a zero that can be seen, and values above the bars only where all have room."""
+    def svg(kind, ys): return Plot(f"x;{kind};{len(ys)};0", array("d", [v for p in enumerate(ys) for v in p]).tobytes()).svg()
+    assert "url(#veil" in svg("curve", [-1, 2, 1]) and "url(#veil" not in svg("curve", [5, 6, 5.5]) and "url(#veil" not in svg("data", [-1, 2, 1])
+    few, many = svg("bars", [12, 1234.5, -7]), svg("bars", [100 + k for k in range(60)])
+    assert ">1,234<" in few or ">1,235<" in few or ">1,234.5<" in few
+    assert ">-7<" in few and few.count("H624") == 1 and ">117<" not in many and many.count("H624") > 3
+    for s in (few, many, svg("curve", [-1, 2, 1])): ET.fromstring(s)

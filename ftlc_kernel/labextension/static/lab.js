@@ -71,7 +71,7 @@
                    white-space: nowrap; font: var(--jp-ui-font-size0, 11px) var(--jp-ui-font-family, sans-serif); font-variant-numeric: tabular-nums;
                    color: var(--jp-ui-font-color2); background: var(--jp-layout-color1); border-radius: 4px; }
       .ftlc-slider { display: flex; align-items: center; gap: 10px; padding: 4px 0; font: var(--jp-ui-font-size1, 13px) var(--jp-ui-font-family, sans-serif); }
-      .ftlc-slider input { width: 320px; accent-color: #328cf0; }
+      .ftlc-slider input { width: 320px; }
       .ftlc-slider output { font-variant-numeric: tabular-nums; min-width: 5em; }
       .ftlc-plot { position: relative; width: max-content; max-width: 100%; }
       .ftlc-plot img { display: block; max-width: 100%; height: auto; }
@@ -115,7 +115,10 @@
       .ftlc-scene { font: var(--jp-ui-font-size1, 13px) var(--jp-ui-font-family, sans-serif); font-variant-numeric: tabular-nums; color: var(--jp-ui-font-color1); width: max-content; max-width: 100%; }
       .ftlc-scene canvas { display: block; max-width: 100%; outline: none; }
       .ftlc-scene canvas:focus-visible { box-shadow: 0 0 0 2px var(--jp-brand-color1); }
-      .ftlc-pair { display: flex; flex-wrap: wrap; gap: 8px; }
+      .ftlc-pair { width: 802px; max-width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+      .ftlc-pair canvas:first-child { flex: 370 1 255px; max-width: 370px; }
+      .ftlc-pair canvas:last-child { flex: 420 1 290px; max-width: 420px; }
+      .ftlc-stage { border-radius: 10px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--jp-ui-font-color1) 10%, transparent); }
       .ftlc-pair canvas:last-child { cursor: grab; touch-action: none; }
       .ftlc-pair canvas:last-child:active { cursor: grabbing; }
       .ftlc-pair canvas:first-child { cursor: crosshair; }
@@ -124,6 +127,12 @@
       .ftlc-scene .ftlc-bar { max-width: 640px; }
       .ftlc-scene .ftlc-bar input[type=range] { flex: 1; min-width: 80px; accent-color: var(--jp-brand-color1); }
       .ftlc-scene .ftlc-bar output { flex: none; min-width: 9em; text-align: right; }
+      :is(.ftlc-scene .ftlc-bar, .ftlc-vars, .ftlc-slider) input[type=range] { appearance: none; height: 16px; background: linear-gradient(var(--ftlc-hue), var(--ftlc-hue)) 0 50% / var(--at, 0%) 4px no-repeat,
+          linear-gradient(color-mix(in srgb, var(--jp-ui-font-color1) 16%, transparent) 0 0) 50% 50% / 100% 4px no-repeat; border-radius: 2px; cursor: pointer; outline: none; }
+      .ftlc-scene, .ftlc-slider { --ftlc-hue: #338ced; } .ftlc-vars { --ftlc-hue: var(--jp-warn-color1, #f57c00); }
+      :is(.ftlc-scene .ftlc-bar, .ftlc-vars, .ftlc-slider) input[type=range]::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 0; box-shadow: 0 0 0 2px var(--ftlc-hue), 0 1px 4px #0006; transition: box-shadow .12s; }
+      :is(.ftlc-scene .ftlc-bar, .ftlc-vars, .ftlc-slider) input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 0; box-shadow: 0 0 0 2px var(--ftlc-hue), 0 1px 4px #0006; }
+      :is(.ftlc-scene .ftlc-bar, .ftlc-vars, .ftlc-slider) input[type=range]:is(:hover, :focus-visible)::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--ftlc-hue), 0 0 0 7px color-mix(in srgb, var(--ftlc-hue) 25%, transparent); }
       .ftlc-steps { position: absolute; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
       .ftlc-steps .ftlc-here { position: absolute; left: 0; right: 0; border-left: 3px solid var(--jp-warn-color1, #f57c00); background: color-mix(in srgb, var(--jp-warn-color1, #f57c00) 13%, transparent); }
       .ftlc-steps button { position: absolute; pointer-events: auto; cursor: pointer; border: 0; border-radius: 4px; padding: 0 6px; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -432,7 +441,7 @@
       draw() {
         if (!this.steps || !this.place) return;
         const k = this.step, line = this.lineAt[k], share = this.steps > 1 ? k / (this.steps - 1) * 100 : 0;
-        this.scrub.value = k + 1;
+        this.scrub.value = k + 1, travelled(this.scrub);
         this.where.textContent = `step ${(k + 1).toLocaleString("en-US")} of ${this.steps.toLocaleString("en-US")}${k === this.steps - 1 && this.error ? ` · ${this.error}` : ` · line ${line}`}`;
         this.where.title = this.error;
         for (const [name, v] of this.vars) {
@@ -465,6 +474,8 @@
       replay.record().catch(e => console.warn("ftlc-kernel:", e));
     }
 
+    // The part of a slider before its handle has a color.
+    const travelled = x => x.style.setProperty("--at", `${(x.value - x.min) / (x.max - x.min || 1) * 100}%`);
     // A slider belongs to the cell whose output it is in. While it moves the cell runs as a trial, like while dragging.
     class Slider extends Widget {
       constructor() {
@@ -476,7 +487,7 @@
         this.input.oninput = () => { this.say(), this.move(false); };
         this.input.onchange = () => this.move(true);
       }
-      say() { this.value.textContent = this.data.whole ? Number(this.input.value).toLocaleString("en-US") : String(Number(Number(this.input.value).toPrecision(4))); }
+      say() { travelled(this.input), this.value.textContent = this.data.whole ? Number(this.input.value).toLocaleString("en-US") : String(Number(Number(this.input.value).toPrecision(4))); }
       async renderModel(model) {
         const d = model.data[SLIDER];
         if (this.held && this.data?.label === d.label) return;                                   // the hand on it knows better
@@ -594,12 +605,11 @@
     const dark = () => document.body.dataset.jpThemeLight === "false";
     // The colors by name of scene.hpp, for a light and a dark notebook
     const NAMED = [["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"], ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"]];
-    // Low to high in one hue. In a dark notebook high is light.
-    const RAMP = ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"].map(c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)));
-    const rampTable = () => {
-      const r = dark() ? [...RAMP].reverse() : RAMP;
-      return Array.from({ length: 256 }, (_, i) => { const x = i / 255 * (r.length - 1), k = Math.min(Math.floor(x), r.length - 2); return r[k].map((a, j) => a + (r[k + 1][j] - a) * (x - k)); });
-    };
+    // Low to high: from deep water to light. Its lightness rises evenly, so it also reads without color, and it is the same in a light and a
+    // dark notebook. Keep in step with scene.py.
+    const RAMP = ["#1d1752", "#2b3390", "#2563bd", "#1f93c4", "#3dbdb0", "#93dba0", "#f1f3b0"].map(c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)));
+    const TABLE = Array.from({ length: 256 }, (_, i) => { const x = i / 255 * (RAMP.length - 1), k = Math.min(Math.floor(x), RAMP.length - 2); return RAMP[k].map((a, j) => a + (RAMP[k + 1][j] - a) * (x - k)); });
+    const blend = (color, to, t) => "#" + [1, 3, 5].map(i => Math.round(parseInt(color.slice(i, i + 2), 16) * (1 - t) + to * t).toString(16).padStart(2, "0")).join("");
     const bytes = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
     const say = v => Number.isFinite(v) ? Number(v.toPrecision(4)).toLocaleString("en-US", { maximumSignificantDigits: 4 }) : "no value";
     function sizeCanvas(canvas, wide, high) {
@@ -657,13 +667,17 @@
         for (const v of d.z) if (isFinite(v)) d.lo = Math.min(d.lo, v), d.hi = Math.max(d.hi, v);
         this.head.textContent = d.title ?? "";
         if (d.lo > d.hi) return void (this.read.textContent = "no finite value to draw");
-        this.colors = rampTable();
-        this.under = null, this.spot = this.spot && this.spot[0] < d.nx && this.spot[1] < d.ny ? this.spot : null;
+        this.rough(), this.under = null, this.spot = this.spot && this.spot[0] < d.nx && this.spot[1] < d.ny ? this.spot : null;
         this.point(this.spot), this.draw3();
       }
-      onAfterAttach() { keep(this, ["turn", "tilt"]); if (this.d) this.draw3(); this.watch = new MutationObserver(() => { if (this.d) this.colors = rampTable(), this.under = null, this.draw(), this.draw3(); }), this.watch.observe(document.body, { attributeFilter: ["data-jp-theme-name"] }); }
-      onBeforeDetach() { this.watch?.disconnect(); }
-      look(turn, tilt) { this.turn = turn, this.tilt = Math.max(0.05, Math.min(1.5, tilt)), this.keep?.(); if (!this.waiting) this.waiting = requestAnimationFrame(() => { this.waiting = 0, this.draw3(); }); }
+      onAfterAttach() { keep(this, ["turn", "tilt"]); if (this.d) this.draw3(); this.watch = new MutationObserver(() => { if (this.d) this.under = this.over = null, this.draw(), this.draw3(); }), this.watch.observe(document.body, { attributeFilter: ["data-jp-theme-name"] }); }
+      onBeforeDetach() { this.watch?.disconnect(), clearTimeout(this.later); }
+      look(turn, tilt) { this.turn = turn, this.tilt = Math.max(0.05, Math.min(1.5, tilt)), this.rough(), this.keep?.(); if (!this.waiting) this.waiting = requestAnimationFrame(() => { this.waiting = 0, this.draw3(); }); }
+      // Full detail takes 0.1 s. So whatever changes is drawn roughly first, and finely when nothing has changed for a moment.
+      rough() {
+        this.over = null, this.fine = false, clearTimeout(this.later);
+        this.later = setTimeout(() => { this.fine = true, this.over = null, this.draw3(); }, 150);
+      }
       X(i) { return this.d.at[0] + (this.d.at[1] - this.d.at[0]) * i / (this.d.nx - 1); }
       Y(j) { return this.d.at[2] + (this.d.at[3] - this.d.at[2]) * j / (this.d.ny - 1); }
       point(spot) {
@@ -674,7 +688,7 @@
         this.draw();
         if (!this.waiting) this.waiting = requestAnimationFrame(() => { this.waiting = 0, this.draw3(); });
       }
-      color(v, light = 1) { const c = this.colors[Math.round((v - this.d.lo) / (this.d.hi - this.d.lo || 1) * 255)]; return `rgb(${c.map(x => Math.min(255, x * light) | 0)})`; }
+      color(v, light = 1, shine = 0) { const c = TABLE[Math.round((v - this.d.lo) / (this.d.hi - this.d.lo || 1) * 255)]; return `rgb(${c.map(x => Math.min(255, x * light + shine) | 0)})`; }
       // The map does not change while the mouse moves, so it is drawn once and kept.
       draw() {
         const { d } = this, left = 46, top = 8, size = 270, W = 370, H = 316;
@@ -684,10 +698,10 @@
           small.width = d.nx, small.height = d.ny;
           for (let j = 0; j < d.ny; j++) for (let i = 0; i < d.nx; i++) {
             const v = d.z[(d.ny - 1 - j) * d.nx + i];
-            if (isFinite(v)) pixels.data.set([...this.colors[Math.round((v - d.lo) / (d.hi - d.lo || 1) * 255)], 255], 4 * (j * d.nx + i));
+            if (isFinite(v)) pixels.data.set([...TABLE[Math.round((v - d.lo) / (d.hi - d.lo || 1) * 255)], 255], 4 * (j * d.nx + i));
           }
           small.getContext("2d").putImageData(pixels, 0, 0);
-          g.imageSmoothingEnabled = d.nx > 30, g.drawImage(small, left, top, size, size);
+          g.save(), g.beginPath(), g.roundRect(left, top, size, size, 6), g.clip(), g.imageSmoothingEnabled = d.nx > 30, g.imageSmoothingQuality = "high", g.drawImage(small, left, top, size, size), g.restore();
           g.font = `11px ${css("--jp-ui-font-family") || "sans-serif"}`, g.fillStyle = css("--jp-ui-font-color2"), g.textBaseline = "middle";
           const [x0, x1, y0, y1] = d.at, levels = d.hi > d.lo ? round(d.lo, d.hi, 7) : [];
           g.textAlign = "center"; for (const v of round(x0, x1, 5)) g.fillText(say(v), left + (v - x0) / (x1 - x0) * size, top + size + 12);
@@ -695,8 +709,10 @@
           if (d.xlabel) g.textAlign = "center", g.fillText(d.xlabel, left + size / 2, top + size + 28);
           if (d.ylabel) g.save(), g.translate(9, top + size / 2), g.rotate(-Math.PI / 2), g.textAlign = "center", g.fillText(d.ylabel, 0, 0), g.restore();
           this.contours(g, levels, (i, j) => [left + i / (d.nx - 1) * size, top + size - j / (d.ny - 1) * size]);
-          const bar = left + size + 10;                                                            // which color is which value, with the levels of the lines
-          for (let k = 0; k < size; k++) g.fillStyle = this.color(d.lo + (d.hi - d.lo) * (1 - k / size)), g.fillRect(bar, top + k, 8, 1.5);
+          const bar = left + size + 12;                                                            // which color is which value, with the levels of the lines
+          g.save(), g.beginPath(), g.roundRect(bar, top, 7, size, 3.5), g.clip();
+          for (let k = 0; k < size; k++) g.fillStyle = this.color(d.lo + (d.hi - d.lo) * (1 - k / size)), g.fillRect(bar, top + k, 7, 1.5);
+          g.restore();
           g.fillStyle = css("--jp-ui-font-color2"), g.textAlign = "left"; for (const v of levels) g.fillText(say(v), bar + 12, top + size - (v - d.lo) / (d.hi - d.lo) * size);
         }
         const g = sizeCanvas(this.map, W, H);
@@ -706,57 +722,40 @@
           g.strokeStyle = css("--jp-warn-color1") || "#f57c00", g.lineWidth = 1.5, g.beginPath(), g.moveTo(left, y), g.lineTo(left + size, y), g.moveTo(x, top), g.lineTo(x, top + size), g.stroke();
         }
       }
-      contours(g, levels, at) {
-        const { nx, ny, z } = this.d, step = Math.max(1, Math.floor(Math.max(nx, ny) / 120));
-        g.strokeStyle = dark() ? "#ffffff70" : "#00000060", g.lineWidth = 0.8, g.beginPath();
+      // Lines of one height. style: the color for a height from 0 to 1.
+      contours(g, levels, at, style = t => t < .62 ? "#ffffff58" : "#1d175260") {
+        const { nx, ny, z, lo: least, hi: most } = this.d, step = Math.max(1, Math.floor(Math.max(nx, ny) / 120)), paths = levels.map(() => new Path2D());
         for (let j = 0; j + step < ny; j += step) for (let i = 0; i + step < nx; i += step) {
           const c = [[i, j], [i + step, j], [i + step, j + step], [i, j + step]], v = c.map(([a, b]) => z[b * nx + a]);
           if (!v.every(isFinite)) continue;
           const lo = Math.min(...v), hi = Math.max(...v);
-          for (const l of levels) {
-            if (l <= lo || l > hi) continue;
+          levels.forEach((l, which) => {
+            if (l <= lo || l > hi) return;
             const cut = [];
             for (let k = 0; k < 4; k++) { const a = v[k], b = v[(k + 1) % 4]; if ((a < l) !== (b < l)) { const t = (l - a) / (b - a), p = c[k], q = c[(k + 1) % 4]; cut.push(at(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)); } }
-            for (let k = 0; k + 1 < cut.length; k += 2) g.moveTo(...cut[k]), g.lineTo(...cut[k + 1]);
-          }
+            for (let k = 0; k + 1 < cut.length; k += 2) paths[which].moveTo(...cut[k]), paths[which].lineTo(...cut[k + 1]);
+          });
         }
-        g.stroke();
+        g.lineWidth = 0.8;
+        levels.forEach((l, k) => { g.strokeStyle = style((l - least) / (most - least)), g.stroke(paths[k]); });
       }
+      // The landscape is drawn once for each way of looking at it. Pointing at it only puts the cuts on top.
       draw3() {
-        const { d } = this, W = 420, H = 316, g = sizeCanvas(this.solid, W, H), s = Math.sin(this.turn), c = Math.cos(this.turn), a = Math.sin(this.tilt), b = Math.cos(this.tilt);
+        const { d } = this, W = 420, H = 316, FLOOR = -.64, top = sizeCanvas(this.solid, W, H), s = Math.sin(this.turn), c = Math.cos(this.turn), a = Math.sin(this.tilt), b = Math.cos(this.tilt);
         if (!d || d.lo > d.hi) return;
-        const span = d.hi - d.lo || 1, S = 232, see = (x, y, z) => { const u = x * c - y * s, w = x * s + y * c, h = z * 0.55; return [W / 2 + u * S, H / 2 + 12 + (-w * a - h * b) * S + 0, w * b - h * a]; };        // x, y and z from -.5 to .5
-        const sx = Math.max(1, Math.ceil((d.nx - 1) / 70)), sy = Math.max(1, Math.ceil((d.ny - 1) / 70));
+        const span = d.hi - d.lo || 1, S = 238, see = (x, y, z) => { const u = x * c - y * s, w = x * s + y * c, h = z * 0.55; return [W / 2 + u * S, H / 2 - 8 + (-w * a - h * b) * S, w * b - h * a]; };        // x, y and z from -.5 to .5
+        const most = this.fine ? 130 : 60, sx = Math.max(1, Math.ceil((d.nx - 1) / most)), sy = Math.max(1, Math.ceil((d.ny - 1) / most));
         const is = [], js = [];
         for (let i = 0; i < d.nx - 1; i += sx) is.push(i); is.push(d.nx - 1);
         for (let j = 0; j < d.ny - 1; j += sy) js.push(j); js.push(d.ny - 1);
         const U = i => i / (d.nx - 1) - 0.5, V = j => j / (d.ny - 1) - 0.5, Z = v => (v - d.lo) / span - 0.5;
+        if (!this.over) this.land(this.over = document.createElement("canvas"), { W, H, FLOOR, S, see, s, c, is, js, U, V, Z, span });
+        const g = top;
+        g.drawImage(this.over, 0, 0, W, H);
         g.font = `11px ${css("--jp-ui-font-family") || "sans-serif"}`;
-        // The floor, with the ends of both axes along the two front edges
-        const far = [[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]].map(([x, y]) => see(x, y, -.5));
-        g.strokeStyle = css("--jp-ui-font-color3") || "#888", g.lineWidth = 1, g.beginPath(), far.forEach((p, k) => k ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])), g.closePath(), g.stroke();
-        const P = js.map(j => is.map(i => { const v = d.z[j * d.nx + i]; return isFinite(v) ? [...see(U(i), V(j), Z(v)), v, i, j] : null; }));
-        const outer = Array.from(js, (_, k) => k).slice(0, -1), inner = Array.from(is, (_, k) => k).slice(0, -1);
-        if (c > 0) outer.reverse();                                                                  // from the back to the front
-        if (s > 0) inner.reverse();
-        const cell = (jj, ii) => {
-          const q = [P[jj][ii], P[jj][ii + 1], P[jj + 1][ii + 1], P[jj + 1][ii]];
-          if (!q.every(Boolean)) return;
-          const dx = (q[1][3] - q[0][3] + q[2][3] - q[3][3]) / 2 / span / (U(q[1][4]) - U(q[0][4])), dy = (q[3][3] - q[0][3] + q[2][3] - q[1][3]) / 2 / span / (V(q[3][5]) - V(q[0][5]));
-          const light = 0.78 + 0.34 * (0.5 * -dx * 0.55 + 0.35 * dy * 0.55 + 0.8) / Math.hypot(dx * 0.55, dy * 0.55, 1);
-          g.fillStyle = g.strokeStyle = this.color((q[0][3] + q[2][3]) / 2, light);
-          g.lineWidth = 0.6, g.beginPath(), g.moveTo(q[0][0], q[0][1]);
-          for (const p of q.slice(1)) g.lineTo(p[0], p[1]);
-          g.closePath(), g.fill(), g.stroke();
-          const row = (jj % 7 === 0) && [q[0], q[1]], column = (ii % 7 === 0) && [q[0], q[3]];       // a few lines of the grid show the shape
-          for (const l of [row, column]) if (l) g.strokeStyle = dark() ? "#00000050" : "#ffffff60", g.lineWidth = 0.8, g.beginPath(), g.moveTo(l[0][0], l[0][1]), g.lineTo(l[1][0], l[1][1]), g.stroke();
-        };
-        if (Math.abs(c) > Math.abs(s)) for (const jj of outer) for (const ii of inner) cell(jj, ii);
-        else for (const ii of inner) for (const jj of outer) cell(jj, ii);
-        this.seen = P.flat().filter(Boolean).sort((p, q) => q[2] - p[2]).map(p => [p[0], p[1], p[4], p[5]]);
         g.fillStyle = css("--jp-ui-font-color2"), g.textAlign = "center", g.textBaseline = "middle";
         const [x0, x1, y0, y1] = d.at, ex = c > 0 ? -.5 : .5, ey = s > 0 ? -.5 : .5;                  // the edges in front
-        const write = (text, x, y, ox, oy) => { const p = see(x, y, -.5), m = see(0, 0, -.5), l = Math.hypot(p[0] - m[0], p[1] - m[1]) || 1; g.fillText(text, Math.max(14, Math.min(W - 14, p[0] + (p[0] - m[0]) / l * 14 + ox)), Math.min(H - 6, p[1] + (p[1] - m[1]) / l * 12 + oy)); };
+        const write = (text, x, y, ox, oy) => { const p = see(x, y, FLOOR), m = see(0, 0, FLOOR), l = Math.hypot(p[0] - m[0], p[1] - m[1]) || 1; g.fillText(text, Math.max(14, Math.min(W - 14, p[0] + (p[0] - m[0]) / l * 14 + ox)), Math.min(H - 6, p[1] + (p[1] - m[1]) / l * 12 + oy)); };
         write(d.xlabel ?? "x", 0, ex, 0, 4), write(say(x0), -.36, ex, 0, 4), write(say(x1), .36, ex, 0, 4);
         write(d.ylabel ?? "y", ey, 0, 0, 4), write(say(y0), ey, -.36, 0, 4), write(say(y1), ey, .36, 0, 4);
         if (this.spot) {                                                                             // the cuts through the place, over everything
@@ -771,6 +770,51 @@
           if (isFinite(v)) { const p = see(U(i), V(j), Z(v)); g.fillStyle = g.strokeStyle, g.beginPath(), g.arc(p[0], p[1], 5, 0, 7), g.fill(), g.strokeStyle = css("--jp-layout-color0") || "#fff", g.stroke(); }
         }
       }
+      land(canvas, { W, H, FLOOR, S, see, s, c, is, js, U, V, Z, span }) {
+        const { d } = this, { nx, ny, z } = d, g = sizeCanvas(canvas, W, H), night = dark();
+        // The floor: a faint plate with the lines of the map on it
+        const plate = new Path2D();
+        [[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]].forEach(([x, y], k) => { const p = see(x, y, FLOOR); k ? plate.lineTo(p[0], p[1]) : plate.moveTo(p[0], p[1]); }), plate.closePath();
+        g.fillStyle = night ? "#ffffff09" : "#1d175208", g.fill(plate), g.strokeStyle = night ? "#ffffff30" : "#1d175230", g.lineWidth = 1, g.stroke(plate);
+        if (d.hi > d.lo) g.globalAlpha = night ? .55 : .7, this.contours(g, round(d.lo, d.hi, 7), (i, j) => see(U(i), V(j), FLOOR), t => this.color(d.lo + t * span * (night ? 1 : .75))), g.globalAlpha = 1;
+        let P = js.map(j => is.map(i => { const v = z[j * nx + i]; return isFinite(v) ? [...see(U(i), V(j), Z(v)), v, i, j, 0] : null; }));
+        this.seen = P.flat().filter(Boolean).sort((p, q) => q[2] - p[2]).map(p => [p[0], p[1], p[4], p[5]]);
+        // Which way the ground leans at each point, from its neighbors on both sides, so that light changes smoothly over it
+        const value = (i, j, own) => { const v = z[Math.max(0, Math.min(ny - 1, j)) * nx + Math.max(0, Math.min(nx - 1, i))]; return isFinite(v) ? v : own; };
+        const lx = s * .5 - c * .5, ly = -c * .5 - s * .5, lz = .86, ll = Math.hypot(lx, ly, lz);      // light from the upper left of whoever looks
+        for (const p of P.flat()) {
+          if (!p) continue;
+          const [, , , v, i, j] = p, dx = (value(i + 1, j, v) - value(i - 1, j, v)) / span * (nx - 1) / 2 * .55, dy = (value(i, j + 1, v) - value(i, j - 1, v)) / span * (ny - 1) / 2 * .55, n = Math.hypot(dx, dy, 1);
+          p[6] = Math.max(0, (-dx * lx - dy * ly + lz) / n / ll);
+        }
+        // Few points: color and light change within a patch. The shape stays that of the points, as a patch between four of them is flat along its edges.
+        const parts = !this.fine ? 1 : Math.min(6, Math.ceil(200 / (Math.max(is.length, js.length) - 1)));
+        if (parts > 1) {
+          const between = (p, q, t) => !p || !q ? t === 0 ? p : null : p.map((x, k) => x + (q[k] - x) * t);
+          const along = row => row.flatMap((p, k) => k + 1 < row.length ? Array.from({ length: parts }, (_, m) => between(p, row[k + 1], m / parts)) : [p]);
+          const rows = P.map(along);
+          P = rows.flatMap((row, k) => k + 1 < rows.length ? Array.from({ length: parts }, (_, m) => m ? row.map((p, x) => between(p, rows[k + 1][x], m / parts)) : row) : [row]);
+        }
+        const outer = Array.from({ length: P.length - 1 }, (_, k) => k), inner = Array.from({ length: P[0].length - 1 }, (_, k) => k);
+        if (c > 0) outer.reverse();                                                                  // from the back to the front
+        if (s > 0) inner.reverse();
+        const every = [Math.max(1, Math.round(inner.length / 11)), Math.max(1, Math.round(outer.length / 11))];
+        const small = P.length > 110;                                                                // a few lines of the grid show the shape; where patches are as thin as a line, a lighter patch does
+        g.lineJoin = "round";
+        const cell = (jj, ii) => {
+          const q = [P[jj][ii], P[jj][ii + 1], P[jj + 1][ii + 1], P[jj + 1][ii]];
+          if (!(q[0] && q[1] && q[2] && q[3])) return;
+          const l = (q[0][6] + q[1][6] + q[2][6] + q[3][6]) / 4;
+          g.fillStyle = g.strokeStyle = this.color((q[0][3] + q[1][3] + q[2][3] + q[3][3]) / 4, (.64 + .5 * l) * (small && (jj % every[1] === 0 || ii % every[0] === 0) ? 1.13 : 1), 60 * l ** 16);
+          g.lineWidth = 0.7, g.beginPath(), g.moveTo(q[0][0], q[0][1]), g.lineTo(q[1][0], q[1][1]), g.lineTo(q[2][0], q[2][1]), g.lineTo(q[3][0], q[3][1]), g.closePath(), g.fill(), g.stroke();
+          if (small) return;
+          g.strokeStyle = "#ffffff30", g.lineWidth = 0.7;
+          if (jj % every[1] === 0) g.beginPath(), g.moveTo(q[0][0], q[0][1]), g.lineTo(q[1][0], q[1][1]), g.stroke();
+          if (ii % every[0] === 0) g.beginPath(), g.moveTo(q[0][0], q[0][1]), g.lineTo(q[3][0], q[3][1]), g.stroke();
+        };
+        if (Math.abs(c) > Math.abs(s)) for (const jj of outer) for (const ii of inner) cell(jj, ii);
+        else for (const ii of inner) for (const jj of outer) cell(jj, ii);
+      }
     }
 
     // A recorded animation: every moment can be looked at, so it can be stopped, moved and slowed down. It also plays without a kernel.
@@ -779,7 +823,7 @@
         super();
         this.addClass("ftlc-scene");
         Object.assign(this, { k: 0, speed: 1, playing: !matchMedia("(prefers-reduced-motion: reduce)").matches });
-        this.canvas = el("canvas", { tabIndex: 0, title: "Click or Space: pause. ← and →: one picture" });
+        this.canvas = el("canvas", { className: "ftlc-stage", tabIndex: 0, title: "Click or Space: pause. ← and →: one picture" });
         this.play = el("button", { type: "button", onclick: () => this.toggle() }), this.scrub = el("input", { type: "range", min: 0, step: 1 });
         this.time = el("output"), this.pace = el("button", { type: "button", title: "Speed", onclick: () => { const all = [1, 2, 0.1, 0.25, 0.5]; this.speed = all[(all.indexOf(this.speed) + 1) % all.length], this.pace.textContent = this.speed + "×", this.keep?.(); } }, "1×");
         this.said = el("div", { className: "ftlc-read" });
@@ -826,12 +870,14 @@
         const { d } = this;
         if (!d || !d.count) return;
         this.k = k = Math.max(0, Math.min(d.count - 1, k));
-        this.scrub.value = k, this.keep?.();
+        this.scrub.value = k, travelled(this.scrub), this.keep?.();
         this.time.textContent = `${(k / d.rate).toFixed(2)} of ${((d.count - 1) / d.rate).toFixed(2)} s`;
         const W = 640, H = d.high, g = sizeCanvas(this.canvas, W, H), [x0, x1, y0, y1] = d.view, sx = W / (x1 - x0), sy = H / (y1 - y0), X = x => (x - x0) * sx, Y = y => (y1 - y) * sy;
-        const night = dark(), paper = css("--jp-layout-color0") || "#fff", names = [css("--jp-ui-font-color1") || "#222", css("--jp-ui-font-color3") || "#888", paper, ...NAMED[+night]];
+        const night = dark(), paper = night ? "#0d1017" : "#fbfcfe", names = [css("--jp-ui-font-color1") || "#222", css("--jp-ui-font-color3") || "#888", paper, ...NAMED[+night]];
         g.fillStyle = paper, g.fillRect(0, 0, W, H), g.lineCap = g.lineJoin = "round";
         const f = d.floats, u = d.words, end = k + 1 < d.count ? d.starts[k + 1] : u.length;
+        let discs = 0;
+        for (let at = d.starts[k]; at < end; at += 2 + u[at + 1]) discs += u[at] === 1;
         for (let at = d.starts[k]; at < end;) {
           const op = u[at], n = u[at + 1], p = at + 2, stop = p + n;
           at = stop;
@@ -839,7 +885,17 @@
           const c = u[p], color = c >>> 31 ? names[c & 0xffffff] : "#" + (c & 0xffffff).toString(16).padStart(6, "0"), see = (c >>> 24 & 127) / 127;
           g.globalAlpha = see, g.fillStyle = g.strokeStyle = color;
           const line = from => { g.beginPath(); for (let q = from; q + 1 < stop; q += 2) q === from ? g.moveTo(X(f[q]), Y(f[q + 1])) : g.lineTo(X(f[q]), Y(f[q + 1])); };
-          if (op === 1) g.beginPath(), g.arc(X(f[p + 1]), Y(f[p + 2]), Math.abs(f[p + 3]) * sx, 0, 7), g.fill();
+          if (op === 1) {
+            const x = X(f[p + 1]), y = Y(f[p + 2]), r = Math.abs(f[p + 3]) * sx;
+            if (discs <= 150 && r > 2 && r < 90 && color.length === 7 && color !== paper) {          // a body with light on it and around it; its size stays exact
+              const halo = g.createRadialGradient(x, y, r * .9, x, y, r * 2.4 + 6), body = g.createRadialGradient(x - r * .35, y - r * .4, r * .05, x, y, r);
+              halo.addColorStop(0, color + (night ? "59" : "38")), halo.addColorStop(.35, color + (night ? "21" : "14")), halo.addColorStop(1, color + "00");
+              g.fillStyle = halo, g.beginPath(), g.arc(x, y, r * 2.4 + 6, 0, 7), g.fill();
+              body.addColorStop(0, blend(color, 255, .42)), body.addColorStop(.55, color), body.addColorStop(1, blend(color, 0, .14));
+              g.fillStyle = body;
+            }
+            g.beginPath(), g.arc(x, y, r, 0, 7), g.fill();
+          }
           else if (op === 2) g.lineWidth = f[p + 4], g.beginPath(), g.arc(X(f[p + 1]), Y(f[p + 2]), Math.abs(f[p + 3]) * sx, 0, 7), g.stroke();
           else if (op === 3) g.fillRect(X(f[p + 1]), Y(f[p + 2] + f[p + 4]), f[p + 3] * sx, f[p + 4] * sy);
           else if (op === 4) g.lineWidth = f[p + 1], line(p + 2), g.stroke();
@@ -853,13 +909,12 @@
           else if (op === 6) line(p + 1), g.closePath(), g.fill();
           else if (op === 7) { const s = f[p + 1], kx = W / 65535, ky = H / 65535; for (let q = p + 2; q < stop; q++) g.fillRect((u[q] & 0xffff) * kx - s / 2, H - (u[q] >>> 16) * ky - s / 2, s, s); }
           else if (op === 8) g.font = `${f[p + 3]}px ${css("--jp-ui-font-family") || "sans-serif"}`, g.textBaseline = "alphabetic", g.fillText(new TextDecoder().decode(new Uint8Array(u.buffer, (p + 5) * 4, u[p + 4])), X(f[p + 1]), Y(f[p + 2]));
-          else if (op === 9) {                                                                       // in twelve pieces, each clearer than the one before
-            g.lineWidth = f[p + 1], g.lineCap = "butt";
-            const m = (stop - p - 2) / 2;
-            for (let part = 0; part < 12; part++) {
-              const a = Math.floor(part * (m - 1) / 12), b = Math.floor((part + 1) * (m - 1) / 12);
-              if (a === b) continue;
-              g.globalAlpha = see * (part + 1) / 12, g.beginPath();
+          else if (op === 9) {                                                                       // like the tail of a comet: thin and clear at its end
+            const w = f[p + 1], m = (stop - p - 2) / 2, parts = Math.min(48, m - 1);
+            g.lineCap = "butt";
+            for (const [wide, strong] of [[4, night ? .16 : .1], [1, 1]]) for (let part = 0; part < parts; part++) {
+              const a = Math.floor(part * (m - 1) / parts), b = Math.floor((part + 1) * (m - 1) / parts), t = (part + 1) / parts;
+              g.globalAlpha = see * strong * t ** 1.6, g.lineWidth = w * wide * (.3 + .7 * t), g.beginPath();
               for (let q = a; q <= b; q++) q === a ? g.moveTo(X(f[p + 2 + 2 * q]), Y(f[p + 3 + 2 * q])) : g.lineTo(X(f[p + 2 + 2 * q]), Y(f[p + 3 + 2 * q]));
               g.stroke();
             }
@@ -869,7 +924,7 @@
         g.globalAlpha = 1;
       }
       field(g, values, nx, ny, W, H) {
-        const table = this.table?.night === dark() ? this.table : this.table = Object.assign(rampTable(), { night: dark() }), small = this.small ??= document.createElement("canvas"), pixels = new ImageData(nx, ny);
+        const table = TABLE, small = this.small ??= document.createElement("canvas"), pixels = new ImageData(nx, ny);
         small.width = nx, small.height = ny;
         for (let j = 0, q = 0; j < ny; j++) for (let i = 0; i < nx; i++, q += 4) { const v = values[(ny - 1 - j) * nx + i], c = table[v]; if (v) pixels.data[q] = c[0], pixels.data[q + 1] = c[1], pixels.data[q + 2] = c[2], pixels.data[q + 3] = 255; }
         small.getContext("2d").putImageData(pixels, 0, 0);

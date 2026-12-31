@@ -177,6 +177,7 @@ animate(6, [&](Frame& f) {                       // seconds; a third argument se
 - **Frame.** `t`, `dt`, `number`; `view(x0, x1, y0, y1)` sets what is visible, at first -8 to 8 and -4.5 to 4.5 with y upwards; `circle`, `ring`, `rect`, `line`,
   `arrow`, `path`, `area`, `dots`, `text`, `trail`, and `field(columns, rows, value, lo, hi)` for values as colors. Points are anything with `x` and `y`, pairs, or arrays.
 - **Colors** go by name (`"ink"`, `"blue"`, `"orange"`, ...) and suit light and dark notebooks. `"#ff8800"`, `Color(r, g, b)` and `hue(0.3)` are fixed. `"blue 50%"` is half transparent.
+  Usual names such as `"purple"`, `"grey"` or `"cyan"` mean the nearest of these.
 - **Python, JavaScript and Lua** have the same `animate`, `surface` and `hue`, with the same drawing: `animate(6, f => { f.circle(0, 0, .5, "yellow"); });`. In Python also
   `@animate(6)` before a function. The options of a surface come last there: `surface(f, -3, 3, zlabel="height")`, `{zlabel: "height"}` in JavaScript, `{zlabel = "height"}` in Lua.
 - **An animation is recorded, not live.** The cell computes all pictures at once, which takes milliseconds, and JupyterLab plays them. So one can go back

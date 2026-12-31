@@ -4,12 +4,14 @@ import json, math, re, struct
 from array import array
 
 NAMES = ["ink", "muted", "paper", "blue", "orange", "aqua", "yellow", "magenta", "green", "violet", "red"]
+ALSO = dict(gray="muted", grey="muted", purple="violet", pink="magenta", cyan="aqua", teal="aqua", gold="yellow", white="#ffffff", black="#000000")      # as in scene.hpp
 SHAPES = ("view", "circle", "ring", "rect", "line", "arrow", "path", "area", "dots", "text", "trail", "field")
 MOST = 32 << 20
 
 
 def color(c) -> int:
     m = re.fullmatch(r"(#[0-9a-fA-F]{6}|[a-z]+)(?:\s+(\d+(?:\.\d+)?)%)?", c) if isinstance(c, str) else None
+    if m and m[1] in ALSO: return color(ALSO[m[1]] + c[m.end(1):])
     if not m or m[1][0] != "#" and m[1] not in NAMES: raise ValueError(f"no color {c!r}; there are {', '.join(NAMES)} and #rrggbb, and 'blue 50%' is half transparent")
     opacity = round(127 * min(1, float(m[2]) / 100)) if m[2] else 127
     return opacity << 24 | (int(m[1][1:], 16) if m[1][0] == "#" else 1 << 31 | NAMES.index(m[1]))

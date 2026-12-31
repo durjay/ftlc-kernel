@@ -8,6 +8,11 @@ Changes that users notice, newest first. The format follows [Keep a Changelog](h
 - **Fixed: a part of what a function returned was shown empty or wrong**, as in `make().name`. It was so in 0.1.0 and 0.1.1; `auto p = make();` and then `p.name` was right
 - Agents can look into a replay: the changes of one variable, those where a condition such as `total > 1000` holds, any range of steps, and the state at a step
 - The search in Replay finds a `char` with or without quotes
+- A new look: surfaces with smooth light and one scale of colors for light and dark notebooks, animations with glow and fading trails, curves with a veil down to zero, values above bars, and clearer sliders
+- A surface is drawn roughly while something changes and in full detail once it rests, so that dragging a number stays quick
+- `bars({"Oslo", "Rome"}, {12, 19})` and `plot({3, 1, 2})` take values in braces
+- Animations know more names of colors, such as `"purple"`, `"grey"` and `"cyan"`
+- The heading of a table column stands above its values
 
 ## 0.1.1 (2026-12-31)
 

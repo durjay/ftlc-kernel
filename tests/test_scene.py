@@ -172,3 +172,24 @@ def test_wrong_color_in_every_language(s, language, code):
 def test_plot_says_what_is_wrong_in_javascript(s):
     need("js")
     assert "as many x values as y values" in s.execute("%%js\nplot([1, 2], [1])").error["message"]
+
+
+def test_the_same_colors_everywhere():
+    """A still picture and JupyterLab color heights alike."""
+    from pathlib import Path
+    from ftlc_kernel import scene
+    js = (Path(scene.__file__).parent / "labextension/static/lab.js").read_text()
+    colors = re.findall("#([0-9a-f]{6})", re.search(r"const RAMP = \[(.*?)\]", js)[1])
+    assert [tuple(bytes.fromhex(c)) for c in colors] == scene.RAMP
+
+
+def test_other_names_of_colors(s):
+    from ftlc_kernel import frame
+    text = (__import__("pathlib").Path(frame.__file__).parent / "scene.hpp").read_text()
+    assert dict(re.findall(r'\{"(\w+)", "([#\w]+)"\}', text)) == frame.ALSO
+    assert frame.color("purple 50%") == frame.color("violet 50%") and frame.color("white") == 127 << 24 | 0xffffff
+    got = []
+    r = s.execute('animate(.1, [](Frame& f) { f.circle(0, 0, 1, "purple"), f.circle(0, 0, 1, "violet"), f.circle(0, 0, 1, "grey 50%"), f.circle(0, 0, 1, "white"); });', on_rich=got.append)
+    assert r.status == "ok", r.error
+    a = [w[:4] for _, w in got[0].shapes(0)]
+    assert a[0] == a[1] and [int.from_bytes(x, "little") for x in a[1:]] == [frame.color(c) for c in ("violet", "muted 50%", "white")]

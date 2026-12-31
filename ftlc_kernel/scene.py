@@ -4,7 +4,7 @@ import base64, html, json, math, struct, zlib
 from array import array
 from .plot import FONT, INK, LINE, labels, ticks
 
-RAMP = [(0x9d, 0xc8, 0xf7), (0x6a, 0xab, 0xf1), (0x33, 0x8c, 0xed), (0x23, 0x70, 0xcd), (0x17, 0x57, 0xac), (0x0e, 0x3d, 0x7e)]      # low to high
+RAMP = [(0x1d, 0x17, 0x52), (0x2b, 0x33, 0x90), (0x25, 0x63, 0xbd), (0x1f, 0x93, 0xc4), (0x3d, 0xbd, 0xb0), (0x93, 0xdb, 0xa0), (0xf1, 0xf3, 0xb0)]      # low to high, as in lab.js
 # For a still picture, which cannot know the theme: readable on white and on black. lab.js has a set for each.
 NAMED = ["#7a7a7a", "#9a9a9a", "#ffffff", "#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#8570e8", "#eb6263"]
 SHAPES = {1: "circle", 2: "ring", 3: "rect", 4: "line", 5: "arrow", 6: "area", 7: "dots", 8: "text", 9: "trail", 10: "field"}
