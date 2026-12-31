@@ -2,6 +2,10 @@
 
 Changes that users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com), the versions [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+- **Fixed: `abs` without `std::` cut decimals off.** `abs(-1.5)` was 1, and large whole numbers came out wrong. It was so in 0.1.0 and 0.1.1; `std::abs` and `fabs` were right
+
 ## 0.1.1 (2026-12-31)
 
 - Linux on Arm (arm64)

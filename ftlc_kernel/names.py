@@ -1,8 +1,10 @@
 """Names a cell may use without std:: or without the include. They are added only after FTLC did not know them, so a cell that
-compiles as it is never changes its meaning."""
+compiles as it is does not change its meaning. The exception is INT."""
 import re
 
 HELPERS = {n: ("plot.hpp", "jup") for n in ("plot", "bars", "stat", "slider", "group")} | {n: ("scene.hpp", "jup") for n in ("surface", "animate", "Frame", "Color", "hue")}
+# Without std:: these exist too, but only for int, and FTLC would not complain: abs(-1.5) would be 1. So they are known from the start.
+INT = {"abs": ("cmath", "std"), "div": ("cstdlib", "std")}
 STD = {n: (header, "std") for header, names in {
     "string": "string to_string stoi stod getline", "vector": "vector", "map": "map multimap", "set": "set multiset", "unordered_map": "unordered_map",
     "unordered_set": "unordered_set", "array": "array", "deque": "deque", "list": "list", "queue": "queue priority_queue", "stack": "stack",

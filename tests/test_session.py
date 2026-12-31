@@ -243,6 +243,20 @@ struct alignas(512) A { char c; }; A* a = new A; A* as = new A[3]; int* is = new
     x("for (auto* q : p) free(q); free(line); delete a; delete[] as; delete[] is;")
 
 
+def test_abs_is_not_only_for_int(x):
+    assert x("abs(-1.5)") == "1.5" and x("float f = -1.25f; abs(f)") == "1.25" and x("abs(-3)") == "3"
+    assert x("abs(-5000000000)") == "5000000000" and x("div(5000000000, 2L).quot") == "2500000000"
+    assert x("auto h = [](double x) { return abs(x) / 2; }; h(-0.5)") == "0.25" and x("h(-3)") == "1.5"
+    assert x("#include <cstdlib>\ndouble d = -2.7; abs(d) + std::abs(d)") == "5.4"
+    x("double abs(double v) { return v < 0 ? -v + 100 : v; }")
+    assert x("abs(-1.5)") == "101.5" and x("h(-0.5)") == "0.25"
+
+
+def test_own_div_and_abs_win(y):
+    assert y("int div(int a, int b) { return a / b; }\ndiv(9, 2)") == "4" and y("int abs = 4; abs + 1") == "5"
+    assert y("struct V { double x; double abs() const { return std::abs(x); } }; V{-2.5}.abs()") == "2.5"
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux")
 def test_no_crash_reporter(y):
     """1 is the only limit that also stops a reporter such as Ubuntu's, which takes a second for each crash."""

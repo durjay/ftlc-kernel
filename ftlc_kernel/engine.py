@@ -125,7 +125,7 @@ class Session:
         self.not_fast: set[str] = set()                # SQL that C++ could not scan for
         self.epoch = getattr(self, "epoch", 0) + 1       # changes when the session may have, see explore.seek
         self.maker: dict[str, str] = {}                # which cell made an SQL table
-        self.known = dict(short.HELPERS)               # names that need no std:: or include, see names.py
+        self.known = {**short.HELPERS, **short.INT}               # names that need no std:: or include, see names.py
         self.numbers.unlink(missing_ok=True)
         ours, theirs = socket.socketpair()
         self.out_r, out_w = os.pipe()
@@ -675,6 +675,7 @@ class Session:
                 if name not in e.item.ids: continue
                 e.item.text = short.qualify(e.item.text, name, space)
                 if "type" in e.item.var: e.item.var["type"] = short.qualify(e.item.var["type"], name, space)
+                if name in short.INT and e.item.var.get("init"): e.item.var["init"] = short.qualify(e.item.var["init"], name, space)      # a lambda would go on with the one for int
 
     def _others(self, body: list[Entry], owner: str) -> list[Entry]:
         """What stays of the session once this cell's definitions replace older ones."""
