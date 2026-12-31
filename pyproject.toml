@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ftlc-kernel"
-version = "0.1.1"
+version = "0.2.0"
 description = "C++ notebooks that answer in milliseconds: a Jupyter kernel and an MCP server on the FTLC compiler"
 dynamic = ["readme"]
 license = "MIT"
