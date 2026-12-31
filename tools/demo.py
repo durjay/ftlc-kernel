@@ -14,7 +14,7 @@ W, H, SCALE = 1120, 630, 12 / 7          # 1920 x 1080
 CELLS = [
     "double omega = 3.0;\nplot([&](double x) { return sin(omega * x) * exp(-x / 4); }, 0, 10)",
     "double ripple = 7;\nsurface([&](double x, double y) {\n  double a = hypot(x - 1, y), b = hypot(x + 1, y);\n  return cos(ripple * a) / (1 + a) + cos(ripple * b) / (1 + b);\n})",
-    "double x = 4, y = 0, vx = 0, vy = 1.1;\nanimate(6, [&](Frame& f) {\n  double r = hypot(x, y), pull = -8 / (r * r * r) * f.dt;\n  vx += pull * x, vy += pull * y, x += vx * f.dt, y += vy * f.dt;\n"
+    "double x = 3, y = 0, vx = 0, vy = 1.2;\nanimate(6, [&](Frame& f) {\n  f.view(-7, 7, -3.1, 3.1);\n  double r = hypot(x, y), pull = -8 / (r * r * r) * f.dt;\n  vx += pull * x, vy += pull * y, x += vx * f.dt, y += vy * f.dt;\n"
     "  f.trail(x, y, \"blue\", 2);\n  f.circle(0, 0, .5, \"yellow\"), f.circle(x, y, .2);\n});",
     "struct Ride { string city; double km; };\nvector<Ride> rides;\nfor (int i = 0; i < 1'000'000; ++i)\n  rides.push_back({i % 3 ? \"Oslo\" : \"Rome\", i % 100 / 10.0});",
     "%%sql\nselect city, count(*) as rides, avg(km) as mean\nfrom rides group by city",
@@ -136,7 +136,7 @@ def play(d: Demo):
     run(page, 2)
     wait(lambda: page.js("document.querySelectorAll('.jp-CodeCell')[2].querySelector('.ftlc-scene canvas')?.offsetWidth > 0"))
     time.sleep(2.4)
-    d.go(*page.find(2, "1.1"))
+    d.go(*page.find(2, "1.2"))
     d.press()
     d.pull([(2, 0)] * 6, .15)
     d.release()
@@ -178,10 +178,17 @@ def play(d: Demo):
            "<p>For people in Jupyter. For agents over MCP.</p><code>github.com/durjay/ftlc-kernel</code>", 3.5)
 
 
+def dark(home: Path) -> Path:
+    settings = home / "s/@jupyterlab/apputils-extension/themes.jupyterlab-settings"
+    settings.parent.mkdir(parents=True)
+    settings.write_text('{"theme": "JupyterLab Dark"}')
+    return home
+
+
 def main(folder: Path):
     frames = folder / "frames"
     frames.mkdir(parents=True)
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t, jupyterlab(Path(t), CELLS, window=(f"--window-size={W},{H}", f"--force-device-scale-factor={SCALE}", "--hide-scrollbars")) as page:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t, jupyterlab(dark(Path(t)), CELLS, window=(f"--window-size={W},{H}", f"--force-device-scale-factor={SCALE}", "--hide-scrollbars")) as page:
         page.call("Emulation.setDeviceMetricsOverride", width=W, height=H, deviceScaleFactor=0, mobile=False)
         files = page.js("(b => b && [b.x + b.width / 2, b.y + b.height / 2])(document.querySelector('.jp-SideBar.jp-mod-left .lm-mod-current')?.getBoundingClientRect())")
         if files: page.mouse("mousePressed", *files), page.mouse("mouseReleased", *files)         # closes the file browser
