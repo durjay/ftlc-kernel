@@ -5,16 +5,41 @@ build-backend = "hatchling.build"
 [project]
 name = "ftlc-kernel"
 version = "0.1.0"
-description = "Interactive C++23 sessions on the FTLC compiler: a Jupyter kernel and a JSON interface for agents"
+description = "C++ notebooks that answer in milliseconds: a Jupyter kernel and an MCP server on the FTLC compiler"
+readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = ["ipykernel>=6.29"]
+keywords = ["jupyter", "kernel", "c++", "cpp", "notebook", "repl", "mcp", "agents", "ftlc"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Framework :: Jupyter",
+    "Framework :: Jupyter :: JupyterLab :: 4",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: C++",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Interpreters",
+]
+
+[project.urls]
+Homepage = "https://github.com/durjay/ftlc-kernel"
+Documentation = "https://github.com/durjay/ftlc-kernel/blob/main/docs/guide.md"
+Changelog = "https://github.com/durjay/ftlc-kernel/blob/main/CHANGELOG.md"
+Issues = "https://github.com/durjay/ftlc-kernel/issues"
 
 [project.optional-dependencies]
 mcp = ["mcp>=2.4,<3"]
 languages = ["quickjs>=1.19.4", "lupa>=2.2"]
 test = ["pytest", "pytest-xdist", "jupyter_client"]
+lab = ["jupyterlab>=4", "websocket-client", "pillow"]
+
+[tool.hatch.build.targets.sdist]
+# A list of what goes in: hatchling does not know .git/info/exclude, so "everything but" would take private notes along.
+only-include = ["ftlc_kernel", "tests", "bench", "examples", "docs/design.md", "docs/guide.md", "docs/sandbox.sb", "CHANGELOG.md"]
 
 [tool.pytest.ini_options]
 addopts = "-n 6 --dist loadfile"

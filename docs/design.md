@@ -1,5 +1,7 @@
 # How ftlc-kernel works
 
+For people who want to change it, or to know why something is the way it is. How to use it is in the [guide](guide.md).
+
 FTLC is a batch compiler: it has no incremental mode, no shared libraries and no working `dlopen`. ftlc-kernel compiles each cell as
 its own small program, then loads that program into a process that stays alive. Numbers are medians on an Apple M5 Pro with macOS 27.2 and FTLC 0.5.5.
 
@@ -29,6 +31,7 @@ Starting a new binary instead of loading it would add about 100 ms per cell on m
 | `languages.py`, `worker.py`, `share.hpp`, `prelude.js`, `prelude.lua` | SQL, JavaScript and Lua cells |
 | `native.py`, `native.hpp` | Cells for other compilers |
 | `kernel.py` | Jupyter kernel |
+| `names.py`, `explore.py` | Names without `std::`; ranges and wanted results |
 | `labextension/` | JupyterLab extension for dragging numbers: one plain JavaScript file, no build |
 | `mcp_server.py`, `__main__.py` | MCP server; JSON-lines interface for agents |
 
@@ -111,7 +114,7 @@ notebook, each once per change. While a cell does not compile, its last good out
 - **Changes to other cells.** `v.push_back(3)` must not run once per key. Before an automatic run, the kernel compiles the cell with the variables of
   other cells `const`, about 8 ms, only for cells that reach such variables. If that fails, the run is a trial: its output shows, and its effect
   is dropped. When the cell that defines `v` has run since, the change is made, once.
-- FTLC 0.5 accepts `std::fill`, `std::copy` and some other algorithms on `const` data, so calls of those are looked for by name.
+- FTLC up to 0.5.9 accepts `std::fill`, `std::copy` and some other algorithms on `const` data, so calls of those are looked for by name.
 - **Not seen:** changes through a pointer, and in JavaScript, Lua and Python changes to variables of other cells.
 - Files, the network and other programs are not undone. That is why Live is off until switched on; the notebook remembers it.
 - A run nobody asked for is stopped after 5 seconds.
@@ -213,7 +216,7 @@ This takes about 10 ms.
 FTLC stores vptrs and function pointers as small numbers, assigned per build. Without care, a value from an earlier cell could call
 the wrong function.
 
-**With an ftlc that has `-fnumber-file`** (0.5.5 and 0.5.6 do not), the numbers stay the same for the session and every kind of value
+**With an ftlc that has `-fnumber-file`** (the releases up to 0.5.9 do not have it), the numbers stay the same for the session and every kind of value
 is kept. The engine checks for the option at start.
 
 - A lambda made in a statement is not part of later cells. The engine compiles such code again, switched off, word for word:

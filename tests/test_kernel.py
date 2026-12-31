@@ -1,5 +1,5 @@
 """The kernel through a real Jupyter client."""
-import time
+import os, shutil, time
 import pytest
 from jupyter_client.manager import KernelManager
 from jupyter_client.kernelspec import KernelSpec
@@ -66,3 +66,20 @@ def test_magics_and_help(kc):
     assert kc.complete("v", reply=True, timeout=10)["content"]["matches"] == ["v"]
     assert kc._recv_reply(kc.is_complete("int f() {"), timeout=10)["content"]["status"] == "incomplete"
     assert kc.inspect("v", reply=True, timeout=10)["content"]["found"]
+
+
+def test_without_ftlc(tmp_path):
+    """The first cell says what is missing, and works once it is there."""
+    link = tmp_path / "ftlc"
+    km = KernelManager()
+    km._kernel_spec = KernelSpec(argv=[sys.executable, "-m", "ftlc_kernel", "kernel", "-f", "{connection_file}"], language="c++", interrupt_mode="signal")
+    km.start_kernel(env=dict(os.environ, FTLC=str(link)))
+    c = km.client(); c.start_channels()
+    try:
+        c.wait_for_ready(timeout=30)
+        r, m = run(c, "1 + 1")
+        assert r["status"] == "error" and "https://ftlc.sh" in r["evalue"] and m[-2][0] == "error"
+        assert c.complete("std", reply=True, timeout=10)["content"]["matches"] == []
+        link.symlink_to(os.environ.get("FTLC") or shutil.which("ftlc") or os.path.expanduser("~/.ftlc/bin/ftlc"))
+        assert dict(run(c, "1 + 1")[1])["execute_result"]["data"]["text/plain"] == "2"
+    finally: c.stop_channels(); km.shutdown_kernel(now=True)

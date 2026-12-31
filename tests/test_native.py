@@ -32,6 +32,7 @@ def cell(session):
 PROGRAMS = {
     "clang": ('int x = 4;\nprintf("%d\\n", x * x);', "16\n"), "gcc": ('#include <stdio.h>\nint main(void) { puts("main"); }', "main\n"),
     "clang++": ("auto f = [](auto x) { return x * 2; };\nif (f(1) == 2) { cout << f(4) << endl; }", "8\n"),
+    "g++": ("vector<int> v{3, 1};\nsort(v.begin(), v.end());\ncout << v[0] << endl;", "1\n"),
     "rust": ('let v = vec![1, 2, 3];\nprintln!("{}", v.iter().sum::<i32>());', "6\n"), "swift": ("let a = [3, 1, 2].sorted()\nprint(a)", "[1, 2, 3]\n"),
     "go": ('import "strings"\ntype P struct{ X int }\nfunc (p P) up() int {\n  return p.X * 2\n}\np := P{1}\nfmt.Println(strings.Repeat("ab", p.up()))', "abab\n"),
     "fortran": ("integer :: v(3) = [1, 2, 3]\nprint '(i0)', sum(v)", "6\n"), "d": ("int twice(int x) { return 2 * x; }\nwriteln([3, 1, 2].sort.map!twice);", "[2, 4, 6]\n"),
@@ -54,7 +55,15 @@ def test_objective_c_program(cell):
     assert (r.status, r.out) == ("ok", "2\n"), r.error
 
 
+@mac
+def test_objective_cpp_program(cell):
+    r = cell('%%objc++\nstd::vector<int> v{1, 2, 3};\nNSNumber* n = @(v.size());\nstd::cout << n.intValue << "\\n";')
+    assert (r.status, r.out) == ("ok", "3\n"), r.error
+
+
 LIBRARIES = {
+    "objc": ('int letters(int n) { return (int)[@"abc" stringByPaddingToLength:n withString:@"x" startingAtIndex:0].length; }', "letters(5)", "5"),
+    "objc++": ('#include <vector>\nextern "C" int both(int n) { std::vector<int> v(n); return (int)(v.size() + @"ab".length); }', "both(4)", "6"),
     "rust": ('#[no_mangle]\npub extern "C" fn total(p: *const f64, n: usize) -> f64 { println!("rust"); unsafe { std::slice::from_raw_parts(p, n) }.iter().sum() }', "total(v.data(), v.size())", "rust\n6.5"),
     "swift": ('@_cdecl("half") public func h(_ x: Double) -> Double { x / 2 }', "half(v[2])", "1.75"),
     "clang": ("static int own(int x) { return x; }\nint sq(int x) { return own(x) * x; }", "sq(7)", "49"),

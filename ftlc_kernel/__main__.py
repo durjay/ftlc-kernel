@@ -21,6 +21,9 @@ def install(args):
     lab = (Path(prefix, "share/jupyter") if prefix else Path(jupyter_data_dir())) / "labextensions/ftlc-kernel"
     shutil.copytree(Path(__file__).parent / "labextension", lab, dirs_exist_ok=True)
     print("JupyterLab extension in", lab)
+    from .engine import Session
+    try: Session(spec.get("env", {}).get("FTLC")).close()
+    except RuntimeError as e: print("\nOne thing is missing:", e)
 
 
 def agent():
@@ -57,7 +60,7 @@ def main():
     elif cmd == "agent": agent()
     elif cmd == "mcp":
         try: from .mcp_server import serve
-        except ModuleNotFoundError as e: sys.exit(f"{e}. The MCP server needs Python 3.11 and: pip install 'ftlc-kernel[mcp]'")
+        except ModuleNotFoundError as e: sys.exit(f"{e}. The MCP server needs one more package: pip install 'mcp>=2.4,<3'")
         serve()
     elif cmd == "kernel":
         from ipykernel.kernelapp import IPKernelApp

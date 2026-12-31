@@ -1,0 +1,13 @@
+# Changelog
+
+Changes that users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com), the versions [Semantic Versioning](https://semver.org).
+
+## Unreleased
+
+The first public version.
+
+- C++23 cells on FTLC in a live session, with rollback after crashes and interrupts, for Apple silicon macOS and x86-64 Linux
+- `plot`, `bars`, `stat`, `slider`, `surface` and `animate`
+- In JupyterLab: drag numbers and results, see ranges of values, Live and Replay
+- Cells in SQL, Python, JavaScript and Lua that share data with C++, and cells for Rust, Swift, Objective-C, Objective-C++, C, assembly, Go, Fortran, D and COBOL
+- An MCP server and a JSON interface for agents

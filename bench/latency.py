@@ -1,4 +1,4 @@
-"""Cell latency: this kernel against what design v0.1 describes (compile the whole notebook again, exec it).
+"""Cell latency: this kernel against the simple way (compile the whole notebook again and start it).
 
 Run on a quiet machine; takes about half a minute.   python bench/latency.py
 """
@@ -45,4 +45,4 @@ with tempfile.TemporaryDirectory() as d:
         a = time.perf_counter()
         subprocess.run(["ftlc", "-O1", "n.cpp", "-o", "n"], cwd=d, check=True, capture_output=True)
         subprocess.run([d + "/n"], check=True, capture_output=True); t.append((time.perf_counter() - a) * 1e3)
-    show("v0.1 model (recompile all + exec) -O1, cells 1-10", t[:10]); show("v0.1 model (recompile all + exec) -O1, cells 31-40", t[30:])
+    show("compile everything again, start it -O1, cells 1-10", t[:10]); show("compile everything again, start it -O1, cells 31-40", t[30:])

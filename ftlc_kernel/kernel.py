@@ -33,13 +33,24 @@ class FtlcKernel(Kernel):
 
     def __init__(self, **kw):
         super().__init__(**kw)
-        self.session_cpp = Session()
+        self.session_cpp: Session | None = None
+        self._start()
         self.slow = set()                                # cells that are slow without optimization
+
+    def _start(self) -> str:
+        """Starts the session if there is none. What is missing for it (FTLC, a C compiler) goes into the first cell, as Jupyter hides why a kernel dies."""
+        try: self.session_cpp = self.session_cpp or Session()
+        except RuntimeError as e: return str(e)
+        return ""
 
     def _text(self, name, text):
         self.send_response(self.iopub_socket, "stream", dict(name=name, text=text))
 
     async def do_execute(self, code, silent, store_history=True, user_expressions=None, allow_stdin=False, *, cell_meta=None, cell_id=None):
+        if missing := self._start():
+            error = dict(ename="NotInstalled", evalue=missing, traceback=[f"{RED}{missing}{OFF}\nThen run the cell again."])
+            if not silent: self.send_response(self.iopub_socket, "error", error)
+            return dict(error, status="error", execution_count=self.execution_count)
         s = self.session_cpp
         ok = dict(status="ok", execution_count=self.execution_count, payload=[], user_expressions={})
         if not code.strip(): return ok
@@ -144,6 +155,7 @@ class FtlcKernel(Kernel):
 
     def do_complete(self, code, cursor_pos):
         """Members after `.` and `->`, otherwise the names of the session."""
+        if self._start(): return dict(matches=[], cursor_start=cursor_pos, cursor_end=cursor_pos, metadata={}, status="ok")
         a = cursor_pos
         while a and (code[a - 1].isalnum() or code[a - 1] == "_"): a -= 1
         if (found := self.session_cpp.members(code, cursor_pos)) is not None: a, hits = found
@@ -152,6 +164,7 @@ class FtlcKernel(Kernel):
         return dict(matches=hits, cursor_start=a, cursor_end=cursor_pos, metadata={}, status="ok")
 
     def do_inspect(self, code, cursor_pos, detail_level=0, omit_sections=()):
+        if self._start(): return dict(status="ok", found=False, data={}, metadata={})
         a = b = cursor_pos
         while a and (code[a - 1].isalnum() or code[a - 1] == "_"): a -= 1
         while b < len(code) and (code[b].isalnum() or code[b] == "_"): b += 1
@@ -160,9 +173,10 @@ class FtlcKernel(Kernel):
         return dict(status="ok", found=bool(found), data={"text/plain": "\n\n".join(found)} if found else {}, metadata={})
 
     def do_is_complete(self, code):
+        if self._start(): return dict(status="unknown")
         s = self.session_cpp.is_complete(code)
         return dict(status=s, indent="    ") if s == "incomplete" else dict(status=s)
 
     def do_shutdown(self, restart):
-        self.session_cpp.close()
+        if self.session_cpp: self.session_cpp.close()
         return dict(status="ok", restart=restart)

@@ -1,0 +1,4 @@
+blank_issues_enabled: true
+contact_links:
+  - { name: Security problem, url: "https://github.com/durjay/ftlc-kernel/security/advisories/new", about: Report it in private }
+  - { name: A bug in the FTLC compiler itself, url: "https://github.com/rysana-os/ftlc/issues", about: If it also happens without the kernel }

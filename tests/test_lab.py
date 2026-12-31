@@ -23,7 +23,7 @@ def wait(what, seconds=10):
 
 
 class Page:
-    def __init__(self, url): self.ws, self.ids = websocket.create_connection(url, suppress_origin=True, timeout=30), itertools.count(1)
+    def __init__(self, url): self.address, self.ws, self.ids = url, websocket.create_connection(url, suppress_origin=True, timeout=30), itertools.count(1)
 
     def call(self, method, **params):
         n = next(self.ids)
@@ -70,7 +70,7 @@ class Page:
 
 
 @contextlib.contextmanager
-def jupyterlab(d, cells, metadata={}):
+def jupyterlab(d, cells, metadata={}, window=("--window-size=1100,1500",)):
     install(["--prefix", str(d)])
     (d / "work").mkdir()
     (d / "work/a.ipynb").write_text(json.dumps(dict(nbformat=4, nbformat_minor=5, metadata=dict(kernelspec=dict(name="ftlc", display_name="C++23 (FTLC)", language="c++"), **metadata),
@@ -81,7 +81,7 @@ def jupyterlab(d, cells, metadata={}):
     # A server on this machine only, with a throwaway token.
     server = subprocess.Popen([sys.executable, "-m", "jupyterlab", "--no-browser", "--ip=127.0.0.1", f"--port={port}", "--IdentityProvider.token=test", f"--ServerApp.root_dir={d / 'work'}"],
                               env=env, stdout=log, stderr=log)
-    chrome = subprocess.Popen([CHROME, "--headless=new", "--no-first-run", "--remote-debugging-port=0", f"--user-data-dir={d / 'chrome'}", "--window-size=1100,1500", "about:blank"], stdout=log, stderr=log)
+    chrome = subprocess.Popen([CHROME, "--headless=new", "--no-first-run", "--remote-debugging-port=0", f"--user-data-dir={d / 'chrome'}", *window, "about:blank"], stdout=log, stderr=log)
     try:
         at = wait(lambda: (d / "chrome/DevToolsActivePort").read_text().split()[0])
         page = Page(wait(lambda: next(p for p in json.load(urllib.request.urlopen(f"http://127.0.0.1:{at}/json")) if p["type"] == "page"))["webSocketDebuggerUrl"])

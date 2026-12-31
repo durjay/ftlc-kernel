@@ -63,6 +63,7 @@ def build_runner() -> Path:
     src = HERE / "runner.c"
     exe = cache_dir() / ("runner-" + hashlib.sha256(b"".join(p.read_bytes() for p in sorted(HERE.glob("runner*")))).hexdigest()[:16])
     if not exe.exists():
+        if not shutil.which("cc"): raise RuntimeError(f"there is no C compiler (cc), which is needed once. Install it with: {'xcode-select --install' if u.sysname == 'Darwin' else 'sudo apt install gcc, or what your system has for it'}")
         exe.parent.mkdir(parents=True, exist_ok=True)
         tmp = exe.with_suffix(f".{os.getpid()}")
         subprocess.run(["cc", "-O2", "-fno-stack-protector", "-o", str(tmp), str(src)], check=True, capture_output=True)
@@ -73,6 +74,8 @@ def build_runner() -> Path:
 class Session:
     def __init__(self, ftlc: str | None = None, flags: list[str] | None = None):
         self.ftlc = ftlc or os.environ.get("FTLC") or shutil.which("ftlc") or str(Path.home() / ".ftlc/bin/ftlc")
+        if not shutil.which(self.ftlc):
+            raise RuntimeError(f"there is no FTLC at {self.ftlc}. Install it with: curl -fsSL https://ftlc.sh | bash   If it is somewhere else, name it: ftlc-kernel install --ftlc <path>, or the variable FTLC")
         self.flags = flags if flags is not None else ["-O1"]
         self.dir = Path(tempfile.mkdtemp(prefix="ftlc-kernel-"))
         self.runner = build_runner()

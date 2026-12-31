@@ -1,0 +1,13 @@
+name: Something does not work
+description: A cell, the notebook or the MCP server does the wrong thing
+labels: [bug]
+body:
+  - type: textarea
+    attributes: { label: The cells, description: "As few and as short as possible, from a fresh kernel", render: cpp }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: "What happened, and what did you expect?" }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: Versions, description: "The output of: uname -sm; ftlc --version; pip list | grep -iE 'ftlc|jupyterlab|ipykernel'", render: text }
+    validations: { required: true }
