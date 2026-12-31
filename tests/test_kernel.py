@@ -58,7 +58,8 @@ def test_interrupt(kc):
     time.sleep(2); kc.km.interrupt_kernel()
     while (m := kc.get_shell_msg(timeout=20))["content"].get("status") != "error": pass
     assert m["content"]["ename"] == "Interrupted"
-    assert dict(run(kc, "v")[1])["execute_result"]["data"]["text/plain"] == "[1, 2]"
+    while (got := run(kc, "v"))[0]["status"] == "aborted": pass          # Jupyter cancels what comes in the moment after an error
+    assert dict(got[1])["execute_result"]["data"]["text/plain"] == "[1, 2]"
 
 
 def test_magics_and_help(kc):
