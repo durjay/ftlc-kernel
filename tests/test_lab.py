@@ -86,6 +86,7 @@ def jupyterlab(d, cells, metadata={}, window=("--window-size=1100,1500",)):
         at = wait(lambda: (d / "chrome/DevToolsActivePort").read_text().split()[0])
         page = Page(wait(lambda: next(p for p in json.load(urllib.request.urlopen(f"http://127.0.0.1:{at}/json")) if p["type"] == "page"))["webSocketDebuggerUrl"])
         wait(lambda: urllib.request.urlopen(f"http://127.0.0.1:{port}/api?token=test"))
+        page.call("Emulation.setEmulatedMedia", features=[dict(name="prefers-reduced-motion", value="no-preference")])       # animations rest where a system asks for that, as those of GitHub do
         page.call("Page.navigate", url=f"http://127.0.0.1:{port}/lab/tree/a.ipynb?token=test")
         wait(lambda: page.js("document.querySelectorAll('.jp-CodeCell .cm-content').length") == len(cells), 60)
         wait(lambda: page.js("document.querySelector('.ftlc-status') !== null"))
@@ -387,7 +388,7 @@ def test_scenes(tmp_path_factory):
         page.mouse("mouseReleased", solid[0] + 248, solid[1] + 150)
         wait(lambda: ink(1) != before)
 
-        clock = lambda: float(page.js(f"{scene}[1].querySelector('output').textContent").split()[0])
+        clock = lambda: float((page.js(f"{scene}[1]?.querySelector('output').textContent") or "-1").split()[0])      # -1: not drawn yet
         a = wait(clock)
         wait(lambda: clock() != a)                           # it plays by itself
         page.js(f"{scene}[1].querySelector('canvas').focus()")
@@ -401,9 +402,7 @@ def test_scenes(tmp_path_factory):
         assert clock() == 2.03
         picture = ink(2)
         x, y = page.drag(1, "1.1", 40, pause=0.03)           # another start: the same moment of another animation
-        wait(lambda: ink(2) != picture)
-        assert clock() == 2.03
+        wait(lambda: clock() == 2.03 and ink(2) != picture)
         if "SHOT8" in os.environ: page.shot(os.environ["SHOT8"])
         page.mouse("mouseReleased", x, y)
-        wait(lambda: page.status() == "" and page.js(scene + ".length") == 2)
-        assert clock() == 2.03
+        wait(lambda: page.status() == "" and page.js(scene + ".length") == 2 and clock() == 2.03)
