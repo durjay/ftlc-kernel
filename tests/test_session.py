@@ -1,4 +1,4 @@
-import os, signal, sys, threading, time
+import os, signal, subprocess, sys, threading, time
 import pytest
 from ftlc_kernel.engine import Session
 
@@ -248,8 +248,29 @@ def test_abs_is_not_only_for_int(x):
     assert x("abs(-5000000000)") == "5000000000" and x("div(5000000000, 2L).quot") == "2500000000"
     assert x("auto h = [](double x) { return abs(x) / 2; }; h(-0.5)") == "0.25" and x("h(-3)") == "1.5"
     assert x("#include <cstdlib>\ndouble d = -2.7; abs(d) + std::abs(d)") == "5.4"
-    x("double abs(double v) { return v < 0 ? -v + 100 : v; }")
+
+
+def test_an_abs_of_your_own(x, tmp_path):
+    own = "double abs(double v) { return v < 0 ? -v + 100 : v; }"
+    (tmp_path / "a.cpp").write_text(f"#include <cmath>\n{own}\nint main() {{ return abs(-1.5) == 101.5 ? 0 : 7; }}")
+    subprocess.run([x.s.ftlc, "a.cpp", "-o", "a"], cwd=tmp_path, check=True)
+    if subprocess.run([tmp_path / "a"]).returncode == 7: pytest.skip("this FTLC takes the abs of <cmath> in a plain program too, as 0.5.5 does on x86-64")
+    x("auto h = [](double x) { return abs(x) / 2; };")
+    x(own)
     assert x("abs(-1.5)") == "101.5" and x("h(-0.5)") == "0.25"
+
+
+def test_a_part_of_what_a_function_returns(x):
+    x("""#include <string>
+#include <vector>
+struct Row { int a; };
+struct P { std::string name; std::vector<int> v; std::vector<Row> rows; int n; };
+P make() { return {std::string(60, 'x'), {1, 2, 3}, {{7}, {8}}, 42}; }
+struct Fixed { int n = 5; Fixed() = default; Fixed(const Fixed&) = delete; std::string _repr_html_() const { return "<b>5</b>"; } };
+int calls = 0; void quiet() { ++calls; } int count() { return ++calls; }""")
+    assert "x" * 60 in x("make().name") and x("make().v") == "[1, 2, 3]" and x("std::move(make().v)") == "[1, 2, 3]"
+    assert x("make().n") == "42" and x("P{std::string(50, 'y'), {}, {}, 7}.name").count("y") == 50
+    assert not x("quiet()") and x("count()") == "2" and x("calls") == "2"
 
 
 def test_own_div_and_abs_win(y):

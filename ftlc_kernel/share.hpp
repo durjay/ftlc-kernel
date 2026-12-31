@@ -157,17 +157,17 @@ template <class T> void rows(T& v) {
   jup::display("application/x-jup-rows;" + std::to_string(all), out);
 }
 
-// Like __jup::show_result, but rows of structs are shown as a table.
-template <class F> void show_result(F&& f) {
-  using T = std::remove_cvref_t<decltype(f())>;
-  if constexpr (Range<const T> && !Map<T>) {
-    if constexpr (Struct<typename element<T>::type>) {
-      auto&& v = f();
-      rows(v);
-    }
-    else __jup::show_result(f);
+// `Shown{}, (x)` shows x, rows of structs as a table. It happens within the expression, so that in make().name what make()
+// returned is still alive. If x is void, this is the comma of the language and x just runs.
+struct Shown {};
+template <class X> void operator,(Shown, X&& v) {
+  using T = std::remove_cvref_t<X>;
+  if constexpr (std::is_same_v<T, std::ostream>) return;                         // std::cout << x
+  else if constexpr (Range<const T> && !Map<T>) {
+    if constexpr (Struct<typename element<T>::type>) rows(v);
+    else __jup::show(v);
   }
-  else __jup::show_result(f);
+  else __jup::show(v);
 }
 
 struct File {

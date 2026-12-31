@@ -170,11 +170,6 @@ template <class T> void show(const T& v) {
   else if constexpr (requires { std::string_view(v._repr_svg_()); }) jup::svg(v._repr_svg_());
   else jup::display("text/plain;result", ftl::debug_string(v));
 }
-template <class F> void show_result(F&& f) {
-  if constexpr (std::is_void_v<decltype(f())>) f();
-  else if constexpr (std::is_same_v<std::remove_cvref_t<decltype(f())>, std::ostream>) f();  // std::cout << x
-  else show(f());
-}
 template <class F> int guard(F&& f) {
   try { f(); return 0; }
   catch (const Stale& e) {

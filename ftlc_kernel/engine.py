@@ -301,7 +301,7 @@ class Session:
 
         def statement(e: Entry):
             if e.item.kind == "stmt": user(e, e.item.text, e.item.at, f"static int __jst_{e.id} = __jup::step([] {{", "; });")
-            else: user(e, e.item.text, e.item.at, f"static int __jst_{e.id} = __jup::step([] {{ __jup::share::show_result([&]() -> decltype(auto) {{ return (", "); }); });")
+            else: user(e, e.item.text, e.item.at, f"static int __jst_{e.id} = __jup::step([] {{ __jup::share::Shown{{}}, (", "); });")
 
         for e in old: held(e)
         for e in body:
