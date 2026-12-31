@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "ftlc-kernel"
 version = "0.1.0"
 description = "C++ notebooks that answer in milliseconds: a Jupyter kernel and an MCP server on the FTLC compiler"
-readme = "README.md"
+dynamic = ["readme"]
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
@@ -16,6 +16,8 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Framework :: Jupyter",
     "Framework :: Jupyter :: JupyterLab :: 4",
+    "Framework :: Jupyter :: JupyterLab :: Extensions",
+    "Framework :: Jupyter :: JupyterLab :: Extensions :: Prebuilt",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "Operating System :: MacOS",
@@ -37,9 +39,15 @@ languages = ["quickjs>=1.19.4", "lupa>=2.2"]
 test = ["pytest", "pytest-xdist", "jupyter_client"]
 lab = ["jupyterlab>=4", "websocket-client", "pillow"]
 
+[tool.hatch.metadata.hooks.custom]
+
+[tool.hatch.build.targets.wheel.shared-data]       # so that pip install is enough: Jupyter looks there
+"ftlc_kernel/kernelspec" = "share/jupyter/kernels/ftlc"
+"ftlc_kernel/labextension" = "share/jupyter/labextensions/ftlc-kernel"
+
 [tool.hatch.build.targets.sdist]
 # A list of what goes in: hatchling does not know .git/info/exclude, so "everything but" would take private notes along.
-only-include = ["ftlc_kernel", "tests", "bench", "examples", "docs/design.md", "docs/guide.md", "docs/sandbox.sb", "CHANGELOG.md"]
+only-include = ["ftlc_kernel", "tests", "bench", "examples", "docs/design.md", "docs/guide.md", "docs/sandbox.sb", "README.md", "CHANGELOG.md", "hatch_build.py"]
 
 [tool.pytest.ini_options]
 addopts = "-n 6 --dist loadfile"

@@ -26,12 +26,11 @@ You need an Apple silicon Mac or x86-64 Linux, Python 3.12 or later, and a C com
 ```sh
 curl -fsSL https://ftlc.sh | bash                      # the FTLC compiler
 python3 -m venv ftlc && source ftlc/bin/activate       # or an environment you have
-pip install jupyterlab "ftlc-kernel[languages] @ git+https://github.com/durjay/ftlc-kernel"
-ftlc-kernel install                                    # adds the kernel and its JupyterLab extension for your user
+pip install jupyterlab "ftlc-kernel[languages]"
 jupyter lab
 ```
 
-Choose **C++23 (FTLC)** and run your first cell:
+Choose **C++23 (FTLC)** (is it missing? [Here is why](docs/guide.md#problems)) and run your first cell:
 
 ```cpp
 double omega = 3.0;
@@ -78,7 +77,7 @@ The compiled ones use the compiler on your machine. [What each of them needs](do
 Give an agent a C++ session it can keep, with a time limit for each cell and a rollback after a crash:
 
 ```sh
-pip install "ftlc-kernel[mcp] @ git+https://github.com/durjay/ftlc-kernel"
+pip install "ftlc-kernel[mcp]"
 claude mcp add ftlc -- "$(which ftlc-kernel)" mcp      # or this command in any other MCP client
 ```
 
@@ -90,7 +89,8 @@ Cells run with your full rights, so use a [sandbox](docs/design.md#sandbox) for 
 - With FTLC releases up to 0.5.9, a variable that holds a `std::function`, a `shared_ptr` or an object with virtual functions lasts for one cell. The
   kernel says so when it happens. [Why](docs/design.md#values-that-hold-code)
 - A rollback covers memory, not files or the network.
-- Windows, Linux on Arm and Intel Macs are not supported. [All limits](docs/design.md#limits)
+- It runs on Apple silicon Macs and x86-64 Linux today. Linux on Arm and Windows are open, and [help is welcome](CONTRIBUTING.md#another-platform). Intel Macs
+  need a version of FTLC first. [All limits](docs/design.md#limits)
 
 ## Documentation
 

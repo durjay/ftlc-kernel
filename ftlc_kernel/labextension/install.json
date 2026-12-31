@@ -1,0 +1,5 @@
+{
+  "packageManager": "python",
+  "packageName": "ftlc-kernel",
+  "uninstallInstructions": "Use your Python package manager, as in: pip uninstall ftlc-kernel"
+}

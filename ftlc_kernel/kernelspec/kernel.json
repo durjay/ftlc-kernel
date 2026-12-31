@@ -1,0 +1,6 @@
+{
+ "argv": ["python", "-m", "ftlc_kernel", "kernel", "-f", "{connection_file}"],
+ "display_name": "C++23 (FTLC)",
+ "language": "c++",
+ "interrupt_mode": "signal"
+}

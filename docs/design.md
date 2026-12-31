@@ -236,8 +236,8 @@ In both cases, using a variable whose class was redefined with another layout is
 - Function-local `static`s, `rand()` and the format settings of `std::cout` start over in each cell.
 - Replaced variables are leaked, since something may still point at them. `%reset` frees everything.
 - The loaders rely on details of the executables FTLC writes. The macOS one stops with an error on a layout it does not know.
-- Linux was tested in an emulated VM only, so its speed is not known. Inside a cell, `sudo` does not work there.
-- Linux arm64, Windows and the browser are not supported.
+- On Linux, the speed has not been measured. Inside a cell, `sudo` does not work there.
+- Linux arm64, Windows and the browser are not supported yet: each needs [a loader of its own](../CONTRIBUTING.md#another-platform). FTLC has no version for Intel Macs.
 
 ## Agents
 

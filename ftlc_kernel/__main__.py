@@ -7,8 +7,9 @@ from pathlib import Path
 def install(args):
     from jupyter_client.kernelspec import KernelSpecManager
     from jupyter_core.paths import jupyter_data_dir
-    spec = dict(argv=[sys.executable, "-m", "ftlc_kernel", "kernel", "-f", "{connection_file}"], display_name="C++23 (FTLC)",
-                language="c++", interrupt_mode="signal")
+    # pip puts the same files beside the Python of its environment. This is for a Jupyter elsewhere, or for another ftlc.
+    spec = json.loads((Path(__file__).parent / "kernelspec/kernel.json").read_text())
+    spec["argv"][0] = sys.executable
     if "--ftlc" in args:
         ftlc = Path(args[args.index("--ftlc") + 1]).expanduser().resolve()
         if not ftlc.is_file(): sys.exit(f"no such file: {ftlc}")

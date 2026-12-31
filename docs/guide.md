@@ -128,7 +128,7 @@ This is also the way to libraries that FTLC cannot link: `%%clang++ -framework A
 | `%vars` | Lists live variables |
 | `%flags -O3` | Sets compiler options |
 | `%reset` | Starts over |
-| `ftlc-kernel install` | Adds the kernel and the JupyterLab extension. `--ftlc <path>` chooses a compiler, `--prefix <dir>` a place |
+| `ftlc-kernel install` | Adds the kernel and the JupyterLab extension for your user. Only needed if Jupyter is in another environment, or with `--ftlc <path>` to choose a compiler. `--prefix <dir>` chooses a place |
 | `ftlc-kernel mcp` | The MCP server |
 | `ftlc-kernel agent` | JSON lines for programs: `{"code": "..."}`, `{"op": "vars"}` or `{"op": "reset"}` |
 
@@ -147,6 +147,7 @@ This is also the way to libraries that FTLC cannot link: `%%clang++ -framework A
 
 ## Problems
 
+- **Jupyter does not list C++23 (FTLC).** It runs in another environment than ftlc-kernel. Run `ftlc-kernel install` in the one with ftlc-kernel, and reload the page.
 - **The first cell says that FTLC or `cc` is missing.** Install it and run the cell again; the notebook can stay open.
 - **`ftlc-kernel: command not found`.** Activate the environment you installed it in.
 - **Numbers cannot be dragged.** The extension is new to a JupyterLab that was already open: reload the page.
