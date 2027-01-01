@@ -55,7 +55,7 @@ It is in `vscode/` and shares `views.js`, which draws the outputs, with JupyterL
 
 ## The demo in the README
 
-`python tools/demo.py out`, `python tools/music.py out`, then `swift tools/encode.swift out docs/media/demo.mp4` and `python tools/gif.py out docs/media/demo.gif 3.3 45.6 960 12`. It needs macOS, Chrome and numpy.
+`python tools/demo.py out`, `python tools/opening.py out docs/media/social.png`, `python tools/music.py out`, then `swift tools/encode.swift out docs/media/demo.mp4` and `python tools/gif.py out docs/media/demo.gif 2.6 45.6 960 12`. It needs macOS, Chrome, numpy and Pillow.
 
 ## License
 

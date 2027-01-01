@@ -13,11 +13,16 @@ for n in range(int((end - start) * rate)):
     last = at
     image = Image.open(folder / f"frames/{at:05}.jpg").convert("RGB")
     frames.append([image.resize((int(width), round(image.height * width / image.width)), Image.LANCZOS), 1])
-# One palette for all, made from a few pictures of every scene, so that still parts do not flicker.
-some = [f for f, _ in frames[:: max(1, len(frames) // 24)]]
-sheet = Image.new("RGB", (some[0].width, some[0].height * len(some)))
-for k, f in enumerate(some): sheet.paste(f, (0, k * f.height))
-palette = sheet.quantize(128, method=Image.Quantize.MEDIANCUT)
-flat = [f.quantize(palette=palette, dither=Image.Dither.NONE) for f, _ in frames]
+# One palette for all, made from a few pictures of every scene, so that still parts do not flicker. Only the opening has many colors, and its own palette.
+def paint(frames, colors):
+    some = [f for f, _ in frames[:: max(1, len(frames) // 24)]]
+    sheet = Image.new("RGB", (some[0].width, some[0].height * len(some)))
+    for k, f in enumerate(some): sheet.paste(f, (0, k * f.height))
+    palette = sheet.quantize(colors, method=Image.Quantize.MEDIANCUT, kmeans=3 if colors > 128 else 0)
+    return [f.quantize(palette=palette, dither=Image.Dither.NONE) for f, _ in frames]
+
+
+opening = sum(t < json.loads((folder / "scenes.json").read_text())[1] + .6 - start for t in [sum(n for _, n in frames[:k]) / rate for k in range(len(frames))])
+flat = (paint(frames[:opening], 256) if opening else []) + paint(frames[opening:], 128)
 flat[0].save(out, save_all=True, append_images=flat[1:], duration=[round(n * 1000 / rate) for _, n in frames], loop=0, optimize=False, disposal=1)
 print(len(flat), "pictures,", Path(out).stat().st_size // 1000, "kB")
