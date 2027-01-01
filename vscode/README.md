@@ -2,6 +2,8 @@
 
 C++ notebooks that answer in milliseconds. This extension adds to [ftlc-kernel](https://github.com/durjay/ftlc-kernel), a Jupyter kernel for C++23:
 
+![Replay in VS Code: at step 154 of 223, n is 9,232. The values stand beside the code, and the history of each variable below](https://raw.githubusercontent.com/durjay/ftlc-kernel/main/docs/media/vscode.png)
+
 - **Drag a number**, and the code and the plot follow. Each step is a freshly compiled C++ program.
 - **Replay** a cell: go through its steps forwards and backwards, with the values beside the code, or jump to where `n > 9000`
 - **Surfaces** to turn and **animations** that play

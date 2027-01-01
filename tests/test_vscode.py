@@ -18,7 +18,8 @@ def test_package(tmp_path):
         types = z.read("[Content_Types].xml").decode()
     assert p["version"] == ftlc_kernel.__version__
     assert m.find(".//{*}Identity").attrib == {"Language": "en-US", "Id": p["name"], "Version": p["version"], "Publisher": p["publisher"]}
-    assert all("extension/" + f.removeprefix("./") in names for f in (p["main"], p["contributes"]["notebookRenderer"][0]["entrypoint"], "views.js", "README.md"))
+    assert all("extension/" + f.removeprefix("./") in names for f in (p["main"], p["contributes"]["notebookRenderer"][0]["entrypoint"], "views.js", "README.md", p["icon"]))
+    assert m.find(".//{*}Icon").text == "extension/" + p["icon"]
     assert all(f'Extension=".{n.rsplit(".")[-1]}"' in types for n in names if not n.startswith("["))
 
 

@@ -2,10 +2,12 @@
 
 Changes that users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com), the versions [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 0.4.1 (2027-01-01)
 
 - Fixed in VS Code: the first cell of a new notebook stayed a Python cell, and running it did nothing. It becomes C++ when the kernel is chosen
 - In VS Code, Replay has a button with its name in each cell
+- The VS Code extension has an icon
+- A shorter README, and a new opening of the demo
 
 ## 0.4.0 (2026-12-31)
 

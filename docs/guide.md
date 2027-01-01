@@ -170,6 +170,8 @@ What runs in a cell works: plots, tables, `std::cin` (a box at the top), `%use`,
 **With our extension** you can also turn surfaces, play animations, move sliders, drag numbers, and replay a cell. It needs ftlc-kernel 0.4.0 or later (`pip install -U ftlc-kernel`).
 Download [ftlc-kernel.vsix](https://github.com/durjay/ftlc-kernel/releases/latest/download/ftlc-kernel.vsix) and install it with **Extensions > ... > Install from VSIX**. It is not in the Marketplace yet.
 
+![Replay in VS Code: at step 154 of 223, n is 9,232](media/vscode.png)
+
 - The numbers of a cell stand below its first plot. Drag one sideways, or use the arrow keys, and the code and the plot follow. Escape puts it back.
 - **Replay**, at the bottom right of a cell, goes through its steps in the bottom panel, with the values beside the code. It works [as in JupyterLab](#replay).
 - After `.` and `->`, members are suggested.

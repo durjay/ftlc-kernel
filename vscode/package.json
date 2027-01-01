@@ -2,7 +2,7 @@
   "name": "ftlc-kernel",
   "displayName": "C++ notebooks (FTLC)",
   "description": "For ftlc-kernel: replay a C++ cell step by step, drag its numbers, turn surfaces, play animations, and complete members",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "publisher": "durjay",
   "license": "MIT",
   "repository": {
@@ -34,6 +34,11 @@
     "onNotebook:jupyter-notebook"
   ],
   "main": "./extension.js",
+  "icon": "icon.png",
+  "galleryBanner": {
+    "color": "#0d1017",
+    "theme": "dark"
+  },
   "contributes": {
     "notebookRenderer": [
       {
