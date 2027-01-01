@@ -178,7 +178,7 @@ def test_the_same_colors_everywhere():
     """A still picture and JupyterLab color heights alike."""
     from pathlib import Path
     from ftlc_kernel import scene
-    js = (Path(scene.__file__).parent / "labextension/static/lab.js").read_text()
+    js = (Path(scene.__file__).parent / "labextension/static/views.js").read_text()
     colors = re.findall("#([0-9a-f]{6})", re.search(r"const RAMP = \[(.*?)\]", js)[1])
     assert [tuple(bytes.fromhex(c)) for c in colors] == scene.RAMP
 

@@ -23,7 +23,7 @@ Starting a new binary instead of loading it would add about 100 ms per cell on m
 | `engine.py` | The session: finds what a cell needs, generates its program, compiles it, runs it, keeps the result |
 | `prelude.hpp` | Included in each cell: variable slots, heap, display functions, type checks |
 | `plot.hpp`, `plot.py` | `plot`: the cell samples and sends numbers, Python draws the SVG |
-| `scene.hpp`, `scene.py`, `frame.py` | `surface` and `animate` for C++, their pictures, the same for Python, JavaScript and Lua; `lab.js` draws them |
+| `scene.hpp`, `scene.py`, `frame.py` | `surface` and `animate` for C++, their pictures, the same for Python, JavaScript and Lua; `views.js` draws them |
 | `runner.c`, `runner_macos.h`, `runner_linux.h` | The live process and the loaders |
 | `complete.py` | Member completion: finds the expression before the cursor and where to ask about it |
 | `replay.py`, `replay.hpp` | Records each change of a variable |
