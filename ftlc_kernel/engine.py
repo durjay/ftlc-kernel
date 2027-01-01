@@ -13,6 +13,7 @@ from .split import Incomplete, Item, idents, split
 
 HERE = Path(__file__).parent
 REPLACE_KINDS = ("decl", "func", "pre")
+INPUT = {"cin", "stdin", "scanf", "getchar"}     # names that say a cell may read its standard input
 RESULT = 100_000                               # characters of a value that are shown
 
 
@@ -241,7 +242,7 @@ class Session:
         if '#include "plot.hpp"' in extra:
             at = "".join(f'{{{c_text(k)}, {v!r}}}, ' for k, v in self.at.items())
             lines.append(f"namespace __jup {{ const Input inputs[] = {{{at}{{nullptr, 0}}}}; }}")
-        if "cin" in used: lines.append('#include "input.hpp"')
+        if INPUT & used - own: lines.append('#include "input.hpp"')
         if any("jup_native" in e.item.ids for e in [*old, *body]): lines.append('#include "native.hpp"')
         if any("__jrec" in e.item.ids for e in body): lines.append('#include "replay.hpp"')
         if any("__jup" in e.item.ids for e in body): lines.append('#include "sql.hpp"')
@@ -398,7 +399,7 @@ class Session:
             if m := languages.MAGIC.match(code): r = self._other_language(m, code[m.end():], on_output, show, rich, cell_id, trial)
             else: r = self._execute(code, on_output, show, cell_id, keep, trial)
             if cell_id and keep and not trial and not r.held and r.status in ("ok", "runtime_error"): self._note_uses("" if m and native.find(m.group(1)) else code, cell_id, r)      # those use nothing of others
-            if self.unasked and not trial: r.warnings.append("the cell read std::cin, but there was no more input")
+            if self.unasked and not trial: r.warnings.append("the cell wanted to read, but there was no more input")
             if wanted and r.fixed_code: r.fixed_code = "\n".join(a if libraries.LINE.fullmatch(a) else b for a, b in zip(whole.split("\n"), r.fixed_code.split("\n")))
             return r
         finally:

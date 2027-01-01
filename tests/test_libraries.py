@@ -215,6 +215,32 @@ def test_asked_line_by_line(cell):
     assert r.status == "ok" and "".join(out) == "?1\n?3"
 
 
+@pytest.mark.parametrize("code, lines, want, asked", [
+    ('int a; printf("a? "); scanf("%d", &a); a', ["3"], "3", 1),
+    ("int a, b; int n = scanf(\"%d %d\", &a, &b); to_string(n) + ':' + to_string(a + b)", ["3", "", "4"], '"2:7"', 3),        # goes on over lines, as in a terminal
+    ("int a, b, c; cin >> a; scanf(\"%d\", &b); cin >> c; a * 100 + b * 10 + c", ["1 2 3"], "123", 1),                       # they share a line
+    ("int a; double x; char w[20]; std::scanf(\"%d,%lf %19s\", &a, &x, w); string(w) + to_string(a + int(x))", ["3,4.5 abc"], '"abc7"', 1),
+    ("int a = 1, n = scanf(\"%d\", &a); n * 10 + a", ["x"], "1", 1),                                                       # what does not fit asks for no more
+    ("int a = 1, n = scanf(\"%d\", &a); n * 10 + a", [], "-9", 1),
+    ("char w[9]; scanf(\" %8[^:]:\", w); int c = getchar(); string(w) + char(c)", ["ab:c"], '"abc"', 1),
+    ("char l[50]; string all; while (fgets(l, 50, stdin)) all += l; all", ["a b", "c"], '"a b\\nc\\n"', 3),
+    ("int n = 0, c; while ((c = getchar()) != EOF) n += c == 'x'; n", ["xx", "ax"], "3", 3),
+    ("char c = 0; cin.get(c); cin.unget(); string s; cin >> s; s", ["hey"], '"hey"', 1),
+    ("string s; cin >> s; cin.ignore(99, '\\n'); string l; getline(cin, l); s + l", ["a b", "c d"], '"ac d"', 2),
+])
+def test_c_input(cell, code, lines, want, asked):
+    left, asks, out = list(lines), [], []
+    r = cell.s.execute(code, lambda n, t: None, lambda m, d: out.append(d.decode()), ask=lambda: asks.append(1) or (left.pop(0) if left else None))
+    assert r.status == "ok", (r.error, r.diagnostics)
+    assert out == [want] and len(asks) == asked and not left
+
+
+def test_files_are_read_as_before(cell, tmp_path):
+    (tmp_path / "t").write_text("4 5\nline\n")
+    assert cell(f'FILE* f = fopen("{tmp_path}/t", "r"); int a, b, c; int n = fscanf(f, "%d %d %d", &a, &b, &c); char l[9]; fgets(l, 9, f); fclose(f); scanf("%d", &c); to_string(n * 100 + a * 10 + b) + l + to_string(c)', text="6") == '"245line\\n6"'
+    assert cell("int getchar() { return 7; } getchar()") == "7"
+
+
 def test_stopped_while_waiting(cell):
     def ask():
         cell.s.interrupt()

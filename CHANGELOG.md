@@ -5,6 +5,7 @@ Changes that users notice, newest first. The format follows [Keep a Changelog](h
 ## Unreleased
 
 - **An agent can work in your open notebook**, in JupyterLab and VS Code: `ftlc-kernel mcp --notebook`. It sees your variables and tries code without changing them, and suggests cells that you run. [How to use it](docs/guide.md#in-your-open-notebook)
+- `scanf`, `getchar` and `fgets(..., stdin)` ask for input below the cell, as `std::cin` does
 - Fixed in Replay: after `v[0] = 9` or `p.x = 5`, the value shown for all of `v` or `p` was the old one
 - Fixed in Replay: changes after a comma, as in `v.push_back(1), m.emplace(2, 3);`, and of parts, as in `p.list.push_back(1);`, were left out
 - Replay shows long vectors in `[ ]` like short ones, and long maps as `key: value`

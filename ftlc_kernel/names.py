@@ -19,7 +19,7 @@ STD = {n: (header, "std") for header, names in {
     "atomic": "atomic", "filesystem": "filesystem", "fstream": "ifstream ofstream fstream", "initializer_list": "initializer_list", "regex": "regex"}.items() for n in names.split()}
 SPACES = {"chrono", "views", "ranges", "filesystem", "this_thread"}
 CMATH = {n: ("cmath", "") for n in "sin cos tan asin acos atan atan2 sinh cosh tanh exp log log2 log10 pow sqrt cbrt hypot floor ceil round fabs fmod isnan isinf M_PI M_E".split()}
-CMATH |= {n: ("cstdlib", "") for n in "rand srand getenv malloc free".split()} | {n: ("cstdio", "") for n in "printf puts putchar snprintf fopen fclose".split()} | {n: ("cstdint", "") for n in "int32_t int64_t uint8_t uint32_t uint64_t".split()}
+CMATH |= {n: ("cstdlib", "") for n in "rand srand getenv malloc free".split()} | {n: ("cstdio", "") for n in "printf puts putchar snprintf sscanf fopen fclose fgets fputs fprintf fflush scanf getchar stdin stdout stderr".split()} | {n: ("cstdint", "") for n in "int32_t int64_t uint8_t uint32_t uint64_t".split()}
 
 
 def unknown(message: str) -> tuple[str, str, str] | None:
