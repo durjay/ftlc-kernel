@@ -2,7 +2,7 @@
   "name": "ftlc-kernel",
   "displayName": "C++ notebooks (FTLC)",
   "description": "For ftlc-kernel: replay a C++ cell step by step, drag its numbers, turn surfaces, play animations, and complete members",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "durjay",
   "license": "MIT",
   "repository": {

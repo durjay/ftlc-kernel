@@ -2,7 +2,7 @@
 
 Changes that users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com), the versions [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 0.4.0 (2026-12-31)
 
 - **An extension for VS Code:** surfaces to turn, animations that play, sliders, numbers to drag, Replay, and members after `.`. [How to use it](docs/guide.md#vs-code)
 - Without it, too, plots no longer sit in white boxes in a dark theme of VS Code
