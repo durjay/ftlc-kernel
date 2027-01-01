@@ -3,3 +3,14 @@
 set -e
 curl -fsSL https://ftlc.sh | bash
 echo '{"code": "vector<int> v{1, 2, 3}; v"}' | ftlc-kernel agent | tee /dev/stderr | grep -q '"status": "ok"'
+# The last part of the tour is for macOS. Here it would end with two errors.
+python - <<'END'
+import json
+p = "examples/tour.ipynb"
+nb = json.load(open(p))
+at = next((i for i, c in enumerate(nb["cells"]) if "%%rust" in "".join(c["source"])), None)
+if at: nb["cells"] = nb["cells"][:at - 1]
+json.dump(nb, open(p, "w"), indent=1)
+END
+# No question about Jupyter news over the notebook
+jupyter labextension disable "@jupyterlab/apputils-extension:announcements"
