@@ -108,8 +108,8 @@ cell defines the name itself, as in `int max = 3;`, older cells go on meaning th
 
 ## VS Code
 
-The extension in `vscode/` has two parts. `renderer.js` runs beside the outputs and draws them with the `views.js` of JupyterLab. `extension.js` changes the
-code and talks to the kernel; the two send each other messages.
+The extension in `vscode/` shares `views.js` with JupyterLab: `renderer.js` draws the outputs with it, and `player.js` is Replay in the bottom panel.
+`extension.js` and `replay.js` change the code, mark its lines and talk to the kernel. The two sides send each other messages.
 
 - Microsoft's Jupyter extension lets another one run code in an open kernel, but not add metadata or see the reply. So the code starts with a line `%ftlc {...}`,
   and the reply comes as an output of the type `application/vnd.ftlc.reply+json`. Such runs do not count as executions of a cell.

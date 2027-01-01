@@ -4,7 +4,7 @@ Changes that users notice, newest first. The format follows [Keep a Changelog](h
 
 ## Unreleased
 
-- **An extension for VS Code:** surfaces to turn, animations that play, sliders, numbers to drag, and members after `.`. [How to use it](docs/guide.md#vs-code)
+- **An extension for VS Code:** surfaces to turn, animations that play, sliders, numbers to drag, Replay, and members after `.`. [How to use it](docs/guide.md#vs-code)
 - Without it, too, plots no longer sit in white boxes in a dark theme of VS Code
 
 ## 0.3.0 (2026-12-31)

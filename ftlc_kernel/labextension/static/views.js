@@ -68,6 +68,21 @@ export const STYLE = `
                          font-variant-numeric: tabular-nums; color: var(--jp-ui-font-color1); background: var(--jp-layout-color2); }
 .ftlc-plot svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
 .ftlc-pick, .ftlc-pick * { cursor: pointer; }
+.ftlc-replay { padding: 6px 10px 8px; border: 1px solid var(--jp-border-color2); border-radius: 6px; background: var(--jp-layout-color1);
+               font: var(--jp-ui-font-size1, 13px) var(--jp-ui-font-family, sans-serif); font-variant-numeric: tabular-nums; color: var(--jp-ui-font-color1); }
+.ftlc-replay.ftlc-old .ftlc-vars { opacity: .45; }
+.ftlc-vars input[type=range] { width: calc(100% + 14px); margin: 0 -7px; accent-color: var(--jp-warn-color1, #f57c00); }
+.ftlc-vars { display: grid; grid-template-columns: fit-content(14em) minmax(9em, 16em) minmax(80px, 1fr); gap: 6px 12px; align-items: center; margin-top: 4px; padding-right: 8px; max-height: 260px; overflow: hidden auto; }
+.ftlc-vars button { font: var(--jp-code-font-size, 13px) var(--jp-code-font-family, monospace); color: inherit; background: none; border: 1px solid transparent; border-radius: 4px; padding: 1px 6px; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; }
+.ftlc-vars button:hover { background: var(--jp-layout-color3); }
+.ftlc-vars button[aria-pressed=true] { border-color: var(--jp-brand-color1); background: var(--jp-brand-color3, #bbdefb44); }
+.ftlc-vars .ftlc-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--jp-code-font-family, monospace); font-size: var(--jp-code-font-size, 13px); }
+.ftlc-vars .ftlc-now.ftlc-new { font-weight: 700; }
+.ftlc-vars .ftlc-now s { font-weight: 400; opacity: .6; margin-right: 6px; }
+.ftlc-history { position: relative; height: 26px; cursor: pointer; }
+.ftlc-history svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.ftlc-history path { fill: none; stroke: #338ced; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.ftlc-history div { position: absolute; top: -1px; bottom: -1px; right: 0; border-left: 2px solid var(--jp-warn-color1, #f57c00); background: color-mix(in srgb, var(--jp-layout-color1) 60%, transparent); }
 .ftlc-handles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 6px; font: var(--jp-ui-font-size1, 13px) var(--jp-ui-font-family, sans-serif); color: var(--jp-ui-font-color2); }
 .ftlc-handle { display: inline-flex; gap: 7px; padding: 2px 11px; border-radius: 999px; cursor: ew-resize; user-select: none; touch-action: none; outline: none; white-space: pre;
                font: var(--jp-code-font-size, 13px) var(--jp-code-font-family, monospace); background: color-mix(in srgb, var(--jp-ui-font-color1) 8%, transparent); transition: background .12s, box-shadow .12s; }
@@ -106,6 +121,147 @@ button.ftlc-handle { border: 0; color: inherit; cursor: pointer; font-family: in
 :is(.ftlc-scene .ftlc-bar, .ftlc-vars, .ftlc-slider) input[type=range]::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 0; box-shadow: 0 0 0 2px var(--ftlc-hue), 0 1px 4px #0006; transition: box-shadow .12s; }
 :is(.ftlc-scene .ftlc-bar, .ftlc-vars, .ftlc-slider) input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 0; box-shadow: 0 0 0 2px var(--ftlc-hue), 0 1px 4px #0006; }
 :is(.ftlc-scene .ftlc-bar, .ftlc-vars, .ftlc-slider) input[type=range]:is(:hover, :focus-visible)::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--ftlc-hue), 0 0 0 7px color-mix(in srgb, var(--ftlc-hue) 25%, transparent); }`;
+
+// ---- Replay
+const shown = v => typeof v === "number" ? v.toLocaleString("en-US", { maximumSignificantDigits: Number.isInteger(v) ? 16 : 6 }) : v === null ? "" : String(v);
+
+// The last entry of a sorted list that is not after k, or -1
+const upTo = (at, k) => { let a = 0, b = at.length; while (a < b) { const m = (a + b) >> 1; at[m] <= k ? a = m + 1 : b = m; } return a - 1; };
+
+// The steps of one run: a bar to go through them, and the history of each variable. Each variable has one history, whichever lines change it.
+// What stands beside the code is up to who uses this: mark(line, tags) is called for every step, with { line, text, fresh } for each line that has run.
+export class Steps {
+  constructor() {
+    Object.assign(this, { step: 0, pin: null, steps: 0, vars: new Map(), lines: new Map() });
+    const button = (text, title, onclick) => el("button", { type: "button", textContent: text, title, onclick });
+    this.scrub = el("input", { type: "range", min: 1, step: 1, title: "← and → go one step, Space plays" });
+    this.where = el("output"), this.play = button("▶", "Play (Space)", () => this.toggle());
+    this.find = el("input", { type: "text", placeholder: "find: n > 1000", title: "A variable, or a condition such as n > 1000. Enter goes to the next step where it holds, Shift+Enter to the one before" });
+    this.bar = el("div", { className: "ftlc-bar" }, button("⇤", "First step", () => this.go(0)), button("‹", "One step back (←)", () => this.next(-1)), this.play, button("›", "One step on (→)", () => this.next(1)),
+      button("⇥", "Last step", () => this.go(this.steps - 1)), this.where, this.find, button("×", "Close (Escape)", () => this.close()));
+    this.table = el("div", { className: "ftlc-vars" });
+    this.node = el("div", { className: "ftlc-replay" }, this.bar, this.table);
+    this.scrub.oninput = () => { this.stop(), this.go(this.scrub.value - 1); };
+    this.find.oninput = () => { this.find.setCustomValidity(""); };
+    this.node.onkeydown = e => {
+      if (e.key === "Escape") return e.preventDefault(), e.stopPropagation(), this.close();
+      if (e.target === this.find) { if (e.key === "Enter") e.preventDefault(), this.search(e.shiftKey ? -1 : 1); return e.stopPropagation(); }
+      const way = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+      if (way) e.preventDefault(), this.stop(), this.next(way);
+      else if (e.key === " " && e.target.tagName !== "BUTTON") e.preventDefault(), this.toggle();
+      else return;
+      e.stopPropagation();
+    };
+  }
+  mark() {}
+  close() { this.stop(); }
+  // What the kernel answers to ftlc_replay. Of the same cell, changed a little, it stays at the same step.
+  load(f) {
+    const old = this.steps, last = this.step === old - 1;
+    this.steps = f.steps, this.error = f.error || (f.full ? "stopped at the limit" : "");
+    this.vars.clear(), this.lines.clear();
+    const entries = new Map(), lineOf = new Int32Array(f.steps);
+    for (const { line, names, at, values } of f.lines) {
+      names.forEach((n, i) => { const e = entries.get(n) ?? entries.set(n, []).get(n); at.forEach((k, j) => e.push([k, values[i][j]])); });
+      const l = this.lines.get(line) ?? this.lines.set(line, []).get(line);
+      at.forEach((k, j) => { l.push([k, names.map((n, i) => [n, values[i][j]])]); lineOf[k] = line; });
+    }
+    for (const l of this.lines.values()) l.sort((a, b) => a[0] - b[0]);
+    this.lineAt = lineOf;
+    for (const [n, e] of entries) { e.sort((a, b) => a[0] - b[0]); this.vars.set(n, { at: e.map(x => x[0]), values: e.map(x => x[1]) }); }
+    if (!this.vars.has(this.pin)) this.pin = null;
+    this.build();
+    this.go(old ? last ? this.steps - 1 : Math.min(this.step, this.steps - 1) : f.error ? this.steps - 1 : 0);       // after an error the last step is the one to look at
+  }
+  build() {
+    this.scrub.max = Math.max(1, this.steps);
+    this.table.replaceChildren(el("div"), el("div"), this.scrub);
+    for (const [name, v] of this.vars) {
+      v.pin = el("button", { type: "button", textContent: name, title: `Step only through the changes of ${name}`, onclick: () => { this.pin = this.pin === name ? null : name; this.draw(); } });
+      v.now = el("div", { className: "ftlc-now" }), v.head = el("div");
+      v.box = el("div", { className: "ftlc-history", title: "Click to go there" });
+      v.box.innerHTML = `<svg viewBox="0 0 1000 100" preserveAspectRatio="none"><path d="${this.path(v)}"/></svg>`;
+      v.box.append(v.head);
+      const to = e => { const b = v.box.getBoundingClientRect(); this.stop(), this.go(Math.round((e.clientX - b.left) / b.width * (this.steps - 1))); };
+      v.box.onpointerdown = e => { e.preventDefault(), v.box.setPointerCapture(e.pointerId), to(e); };
+      v.box.onpointermove = e => { if (e.buttons) to(e); };
+      this.table.append(v.pin, v.now, v.box);
+    }
+  }
+  // Numbers as a line; anything else as a mark at each change.
+  path(v) {
+    const X = k => (this.steps > 1 ? k / (this.steps - 1) * 1000 : 0).toFixed(1), numbers = v.values.filter(x => typeof x === "number");
+    if (!numbers.length) { const skip = Math.ceil(v.at.length / 1000); return v.at.filter((_, i) => i % skip === 0).map(k => `M${X(k)} 35V65`).join(""); }
+    let lo = Infinity, hi = -Infinity;
+    for (const x of numbers) lo = Math.min(lo, x), hi = Math.max(hi, x);
+    const Y = x => (hi === lo ? 50 : 96 - (x - lo) / (hi - lo) * 92).toFixed(1), n = v.at.length, group = Math.ceil(n / 700);
+    let d = "", open = false;
+    for (let i = 0; i < n; i += group) {                                                       // of many, the lowest and highest of each stretch
+      let a = Infinity, b = -Infinity;
+      for (let j = i; j < Math.min(n, i + group); j++) if (typeof v.values[j] === "number") a = Math.min(a, v.values[j]), b = Math.max(b, v.values[j]);
+      if (a > b) { open = false; continue; }
+      d += open ? `H${X(v.at[i])}V${Y(a)}` : `M${X(v.at[i])} ${Y(a)}`, open = true;
+      if (b > a) d += `V${Y(b)}V${Y(v.values[Math.min(n, i + group) - 1])}`;
+    }
+    return d + (open ? "H1000" : "");
+  }
+  go(k) { this.step = Math.max(0, Math.min(this.steps - 1, k)), this.draw(); }
+  next(way) {
+    if (this.pin === null) return this.go(this.step + way);
+    const { at } = this.vars.get(this.pin), i = upTo(at, this.step);
+    const k = way > 0 ? at[i + 1] : at[i] === this.step ? at[i - 1] : at[i];
+    if (k !== undefined) this.go(k);
+    return k;
+  }
+  search(way) {
+    const m = /^\s*(.+?)\s*(?:(==|!=|<=|>=|=|<|>)\s*(.+?)\s*)?$/.exec(this.find.value), bad = t => { this.find.setCustomValidity(t), this.find.reportValidity(); };
+    const v = m && this.vars.get(m[1]);
+    if (!v) return bad(m ? `there is no variable ${m[1]} here` : "a variable, or a condition such as n > 1000");
+    const [, , op, right] = m, num = right !== undefined && right.trim() !== "" && isFinite(Number(right)) ? Number(right) : null, bare = x => String(x).replace(/^(["'])(.*)\1$/, "$2"), word = bare(right);
+    const test = { undefined: () => true, "=": x => num !== null && typeof x === "number" ? x === num : bare(x) === word, "!=": x => num !== null && typeof x === "number" ? x !== num : bare(x) !== word,
+                   "<": x => typeof x === "number" && x < num, "<=": x => typeof x === "number" && x <= num, ">": x => typeof x === "number" && x > num, ">=": x => typeof x === "number" && x >= num }[op === "==" ? "=" : op];
+    if (op && /[<>]/.test(op) && num === null) return bad(`${right} is not a number`);
+    const hits = v.at.filter((_, i) => test(v.values[i]));
+    if (!hits.length) return bad("that never happens");
+    this.stop();
+    const i = upTo(hits, this.step), k = way > 0 ? (i + 1) % hits.length : (hits[i] === this.step ? i - 1 + hits.length : i + hits.length) % hits.length;
+    this.go(hits[k]);
+    this.where.textContent = `match ${k + 1} of ${hits.length} · ${this.where.textContent}`;
+  }
+  toggle() {
+    if (this.timer) return this.stop();
+    if (this.step >= this.steps - 1) this.go(0);
+    const jump = Math.max(1, Math.round((this.pin === null ? this.steps : this.vars.get(this.pin).at.length) / 400));          // at most about 12 seconds in all
+    this.play.textContent = "❚❚", this.play.title = "Pause (Space)";
+    this.timer = setInterval(() => {
+      const old = this.step;
+      for (let k = 0; k < jump; k++) this.next(1);
+      if (this.step === old) this.stop();
+    }, Math.max(30, Math.min(400, 6000 / this.steps)));
+  }
+  stop() { clearInterval(this.timer), this.timer = 0, this.play.textContent = "▶", this.play.title = "Play (Space)"; }
+  // The next time a line changes something
+  again(line) { const l = this.lines.get(line), i = upTo(l.map(x => x[0]), this.step); this.stop(), this.go(l[(i + 1) % l.length][0]); }
+  draw() {
+    if (!this.steps) return;
+    const k = this.step, line = this.lineAt[k], share = this.steps > 1 ? k / (this.steps - 1) * 100 : 0;
+    this.scrub.value = k + 1, travelled(this.scrub);
+    this.where.textContent = `step ${(k + 1).toLocaleString("en-US")} of ${this.steps.toLocaleString("en-US")}${k === this.steps - 1 && this.error ? ` · ${this.error}` : ` · line ${line}`}`;
+    this.where.title = this.error;
+    for (const [name, v] of this.vars) {
+      const i = upTo(v.at, k), fresh = v.at[i] === k;
+      v.now.classList.toggle("ftlc-new", fresh);
+      v.now.replaceChildren(...(fresh && i > 0 && v.values[i - 1] !== v.values[i] ? [el("s", { textContent: shown(v.values[i - 1]) })] : []), i < 0 ? "–" : shown(v.values[i]));
+      v.now.title = i < 0 ? "not set yet" : String(v.values[i]);
+      v.head.style.left = share + "%";
+      v.pin.setAttribute("aria-pressed", String(this.pin === name));
+    }
+    this.mark(line, [...this.lines].flatMap(([l, all]) => {
+      const at = all.at_ ??= all.map(x => x[0]), i = upTo(at, k);
+      return i < 0 ? [] : [{ line: l, text: all[i][1].map(([n, x]) => `${n} = ${shown(x)}`).join("  "), fresh: at[i] === k }];
+    }));
+  }
+}
 
 export function views(host) {
   const { Widget } = host;

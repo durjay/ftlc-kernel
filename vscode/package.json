@@ -1,17 +1,38 @@
 {
   "name": "ftlc-kernel",
   "displayName": "C++ notebooks (FTLC)",
-  "description": "For ftlc-kernel: surfaces to turn, animations that play, numbers to drag and completion in C++ notebooks",
+  "description": "For ftlc-kernel: replay a C++ cell step by step, drag its numbers, turn surfaces, play animations, and complete members",
   "version": "0.3.0",
   "publisher": "durjay",
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/durjay/ftlc-kernel" },
-  "categories": ["Notebooks", "Programming Languages", "Visualization"],
-  "keywords": ["c++", "cpp", "jupyter", "notebook", "ftlc"],
-  "engines": { "vscode": "^1.105.0" },
-  "extensionDependencies": ["ms-toolsai.jupyter"],
-  "extensionKind": ["workspace"],
-  "activationEvents": ["onNotebook:jupyter-notebook"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/durjay/ftlc-kernel"
+  },
+  "categories": [
+    "Notebooks",
+    "Programming Languages",
+    "Visualization"
+  ],
+  "keywords": [
+    "c++",
+    "cpp",
+    "jupyter",
+    "notebook",
+    "ftlc"
+  ],
+  "engines": {
+    "vscode": "^1.105.0"
+  },
+  "extensionDependencies": [
+    "ms-toolsai.jupyter"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onNotebook:jupyter-notebook"
+  ],
   "main": "./extension.js",
   "contributes": {
     "notebookRenderer": [
@@ -20,8 +41,58 @@
         "displayName": "ftlc-kernel",
         "entrypoint": "./renderer.js",
         "requiresMessaging": "optional",
-        "mimeTypes": ["application/vnd.ftlc.plot+json", "application/vnd.ftlc.surface+json", "application/vnd.ftlc.animation+json", "application/vnd.ftlc.slider+json", "application/vnd.ftlc.stat+json", "application/vnd.ftlc.family+json"]
+        "mimeTypes": [
+          "application/vnd.ftlc.plot+json",
+          "application/vnd.ftlc.surface+json",
+          "application/vnd.ftlc.animation+json",
+          "application/vnd.ftlc.slider+json",
+          "application/vnd.ftlc.stat+json",
+          "application/vnd.ftlc.family+json"
+        ]
       }
-    ]
+    ],
+    "commands": [
+      {
+        "command": "ftlc.replay",
+        "title": "Replay: Go Through the Steps of This Cell",
+        "shortTitle": "Replay",
+        "category": "C++ Notebooks",
+        "icon": "$(history)"
+      }
+    ],
+    "menus": {
+      "notebook/cell/title": [
+        {
+          "command": "ftlc.replay",
+          "when": "notebookType == jupyter-notebook && notebookCellType == code && ftlc.ours",
+          "group": "inline@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "ftlc.replay",
+          "when": "ftlc.ours"
+        }
+      ]
+    },
+    "viewsContainers": {
+      "panel": [
+        {
+          "id": "ftlc",
+          "title": "Replay",
+          "icon": "replay.svg"
+        }
+      ]
+    },
+    "views": {
+      "ftlc": [
+        {
+          "type": "webview",
+          "id": "ftlc.player",
+          "name": "Replay",
+          "when": "ftlc.ours"
+        }
+      ]
+    }
   }
 }

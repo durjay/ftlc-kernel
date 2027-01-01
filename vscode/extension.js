@@ -1,5 +1,6 @@
 // The part of the VS Code extension that talks to the kernel, through Microsoft's Jupyter extension.
 const vscode = require("vscode");
+const { replay } = require("./replay.js");
 
 const REPLY = "application/vnd.ftlc.reply+json";
 const text = new TextDecoder();
@@ -130,6 +131,9 @@ exports.activate = context => {
   state = context.globalState;
   const cells = [{ notebookType: "jupyter-notebook", language: "cpp" }, { notebookType: "jupyter-notebook", language: "c++" }];
   messages = vscode.notebooks.createRendererMessaging("ftlc-kernel");
+  const mark = () => vscode.commands.executeCommand("setContext", "ftlc.ours", ours(vscode.window.activeNotebookEditor?.notebook));
+  mark(), replay(context, request, ours);
   context.subscriptions.push(vscode.languages.registerCompletionItemProvider(cells, { provideCompletionItems: complete }, ".", ">"),
+    vscode.window.onDidChangeActiveNotebookEditor(mark), vscode.workspace.onDidChangeNotebookDocument(mark),
     messages.onDidReceiveMessage(e => hear(e).catch(x => console.warn("ftlc-kernel:", x))));
 };

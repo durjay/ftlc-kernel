@@ -3,6 +3,7 @@
 C++ notebooks that answer in milliseconds. This extension adds to [ftlc-kernel](https://github.com/durjay/ftlc-kernel), a Jupyter kernel for C++23:
 
 - **Drag a number**, and the code and the plot follow. Each step is a freshly compiled C++ program.
+- **Replay** a cell: go through its steps forwards and backwards, with the values beside the code, or jump to where `n > 9000`
 - **Surfaces** to turn and **animations** that play
 - **Sliders** from `slider("Each month", 0, 2000)`
 - **Members** after `.` and `->`, of the values that are live in the notebook

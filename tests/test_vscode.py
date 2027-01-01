@@ -39,8 +39,9 @@ def test_numbers_to_drag(tmp_path):
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="no node")
-@pytest.mark.parametrize("name", ["extension.js", "renderer.js"])
+@pytest.mark.parametrize("name", [n for n in vsix.FILES if n.endswith(".js")])
 def test_syntax(tmp_path, name):
-    to = tmp_path / (name if name == "extension.js" else "renderer.mjs")
-    shutil.copy(ROOT / "vscode" / name, to)
+    module = "import " in (ROOT / vsix.FILES[name]).read_text().split("\nconst", 1)[0] or "\nexport " in "\n" + (ROOT / vsix.FILES[name]).read_text()
+    to = tmp_path / (name.replace(".js", ".mjs") if module else name)
+    shutil.copy(ROOT / vsix.FILES[name], to)
     subprocess.run(["node", "--check", str(to)], check=True)
