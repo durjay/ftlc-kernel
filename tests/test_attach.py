@@ -1,5 +1,5 @@
 """An agent in an open notebook: a real kernel, and the MCP server beside it."""
-import contextvars, json, os, subprocess, sys, time
+import contextvars, json, os, platform, subprocess, sys, time
 import pytest
 pytest.importorskip("mcp")
 import anyio
@@ -109,14 +109,16 @@ def test_a_suggested_cell(page):
 
 
 def test_which_notebook(page, place):
-    (place / "ftlc-999999.json").write_text(json.dumps(dict(pid=999999, connection="/gone", notebook="old", folder="/", used=0)))
+    old = dict(pid=999999, host=platform.node(), connection="/gone", notebook="old", folder="/", used=0)
+    (place / "ftlc-999999.json").write_text(json.dumps(old))
+    (place / "ftlc-999998.json").write_text(json.dumps(dict(old, host="another-machine", notebook="elsewhere")))
     other = kernel("/home/me/Other.ipynb")
     try:
         value(other, "int here = 7;")
 
         async def t(call):
             bad, text = await call("variables")
-            assert bad and "more than one notebook is open" in text and "Other.ipynb" in text and "old" not in text
+            assert bad and "more than one notebook is open" in text and "Other.ipynb" in text and "old" not in text and "elsewhere" not in text
             assert await call("notebooks", use="other") == (False, "working in /home/me/Other.ipynb")
             assert (await call("variables"))[1] == "here = 7"
             other.km.shutdown_kernel(now=True)
@@ -125,7 +127,8 @@ def test_which_notebook(page, place):
         agent(t)
         agent(lambda call: call("variables"), "ball")
     finally: other.stop_channels()
-    assert not (place / "ftlc-999999.json").exists()
+    assert not (place / "ftlc-999999.json").exists() and (place / "ftlc-999998.json").exists()
+    (place / "ftlc-999998.json").unlink()
 
 
 @pytest.mark.parametrize("how", ["close", "term"])

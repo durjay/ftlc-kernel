@@ -4,7 +4,7 @@ Each kernel leaves a note in Jupyter's runtime folder with its connection file a
 talks to the kernel through that connection file, as Jupyter does: no port is opened for it, and whoever can read the file could do so before.
 All it asks for runs as a trial. To change a notebook, it can only suggest a cell, which the page then shows without running it."""
 from __future__ import annotations
-import json, os, sys, time
+import json, os, platform, time
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from . import tools
@@ -23,7 +23,7 @@ def folder() -> Path:
 class Desk:
     """The side of the kernel: its note, the answers, and the cells that were suggested but no page has taken yet."""
     def __init__(self, connection_file: str):
-        self.file, self.note = None, dict(pid=os.getpid(), connection=connection_file, notebook=os.environ.get("JPY_SESSION_NAME", ""), folder=os.getcwd(), used=time.time())
+        self.file, self.note = None, dict(pid=os.getpid(), host=platform.node(), connection=connection_file, notebook=os.environ.get("JPY_SESSION_NAME", ""), folder=os.getcwd(), used=time.time())
         self.waiting: dict[int, str] = {}
         self.count = 0
         if connection_file: self._write()
@@ -86,6 +86,7 @@ def notebooks() -> list[dict]:
     for f in folder().glob("ftlc-*.json"):
         try: note = json.loads(f.read_text())
         except (OSError, ValueError): continue           # just being written, or gone
+        if note["host"] != platform.node(): continue     # a home folder can be shared between machines
         if alive(note["pid"]) and Path(note["connection"]).exists(): out.append(dict(note, name=note["notebook"] or f"a notebook without a name in {note['folder']}"))
         else: f.unlink(missing_ok=True)
     return sorted(out, key=lambda n: -n["used"])
