@@ -2,7 +2,7 @@
 
 Changes that users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com), the versions [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 0.5.0 (2027-01-01)
 
 - In VS Code: **Live**, whole **ranges of values** for a number, and **dragging a `stat`** to the value you want. [How to use them](docs/guide.md#vs-code)
 - Fixed in VS Code: after a quick second run, the numbers below a plot could be those of the run before, and dragging them did nothing
