@@ -1,6 +1,6 @@
 {
   "name": "ftlc-kernel",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Drag a number in a C++ cell and watch its output follow",
   "license": "MIT",
   "dependencies": { "@jupyterlab/cells": "^4.0.0", "@jupyterlab/notebook": "^4.0.0" },

@@ -2,7 +2,7 @@
 
 Changes that users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com), the versions [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 0.3.0 (2026-12-31)
 
 - **Your own code and libraries:** `#include "mine.h"` finds headers beside the notebook, `%use ./folder` compiles a folder of sources along, and `%use json` downloads a library. 15 popular ones are known to work, and `%use owner/repository@version` tries any other on GitHub
 - **`std::cin` asks for input** below the cell. Agents pass it along with the code. Before, it silently read nothing
