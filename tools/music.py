@@ -9,7 +9,7 @@ import numpy as np
 RATE, BEAT = 48000, 60 / 104
 folder = Path(sys.argv[1])
 length = json.loads((folder / "times.json").read_text())[-1]
-title, drag, surface, moving, sql, crash, replay, end = json.loads((folder / "scenes.json").read_text())
+title, drag, library, surface, moving, sql, crash, replay, end = json.loads((folder / "scenes.json").read_text())
 back = crash + 2.3                                            # when the session answers again
 rng = np.random.default_rng(1)
 dry, wet = np.zeros((2, int(length * RATE) + RATE)), np.zeros((2, int(length * RATE) + RATE))

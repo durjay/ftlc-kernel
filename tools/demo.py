@@ -4,7 +4,7 @@ Nothing is sped up or staged: a headless Chrome is driven with real mouse and ke
 title cards and the mouse pointer are drawn on top (a headless browser shows none), and menus, side bars and cell numbers are hidden. Needs what tests/test_lab.py needs.
 Leaves frames and their times in <folder>; tools/music.py makes the sound, tools/encode.swift demo.mp4, tools/gif.py the picture of the README.
 """
-import base64, json, math, sys, tempfile, threading, time
+import base64, contextlib, json, math, os, sys, tempfile, threading, time
 from pathlib import Path
 sys.path[:0] = [str(Path(__file__).parent.parent), str(Path(__file__).parent.parent / "tests")]
 import websocket
@@ -21,6 +21,8 @@ CELLS = [
     "int* p = nullptr;\n*p = 42;",
     "rides.size()      // still there",
     "int n = 27, steps = 0;\nwhile (n != 1) {\n  n = n % 2 ? 3 * n + 1 : n / 2;\n  ++steps;\n}\nsteps",
+    "\n#include <nlohmann/json.hpp>\nauto week = nlohmann::json::parse(R\"({\n  \"day\": [\"Mon\", \"Tue\", \"Wed\", \"Thu\", \"Fri\"],\n  \"km\": [3, 4.5, 2, 6.5, 8]\n})\");\n"
+    "bars(week[\"day\"].get<vector<string>>(), week[\"km\"].get<vector<double>>())",
 ]
 STYLE = """
 #jp-top-panel, #jp-menu-panel, .jp-SideBar, #jp-left-stack, #jp-right-stack, #jp-bottom-panel, #jp-main-statusbar, .lm-DockPanel-tabBar, .jp-Notebook-footer,
@@ -122,30 +124,44 @@ def play(d: Demo):
     d.release()
     time.sleep(.7)
 
+    d.scene([8], "A library in one line", "json, Eigen, fmt and 12 more are known to work")
+    x, y = page.js("(b => [b.x + 12, b.y + 12])(document.querySelectorAll('.jp-CodeCell')[8].querySelector('.cm-line').getBoundingClientRect())")
+    d.go(x, y, .4)
+    d.press(), d.release()
+    d.go(x + 560, y + 40, .4)                                 # out of the way of what is typed
+    for c in "%use json":
+        page.call("Input.insertText", text=c)
+        time.sleep(.09)
+    time.sleep(.4)
+    for kind in ("keyDown", "keyUp"): page.call("Input.dispatchKeyEvent", type=kind, key="Enter", code="Enter", windowsVirtualKeyCode=13, modifiers=2)
+    wait(lambda: page.picture(8))                             # it was really downloaded: the cache is empty
+    time.sleep(2.2)
+
     d.scene([1], "Surfaces you can turn", "from a lambda, or from your data")
     run(page, 1)
     solid = "document.querySelectorAll('.jp-CodeCell')[1].querySelectorAll('.ftlc-scene canvas')[1]"
     wait(lambda: page.js(solid + "?.offsetWidth > 0"))
     d.go(*d.middle(solid))
     d.press()
-    d.pull([(3, .5 * math.sin(k / 8)) for k in range(60)])
+    d.pull([(3, .5 * math.sin(k / 8)) for k in range(45)])
     d.release()
     time.sleep(.5)
 
     d.scene([2], "Animations in a few lines", "pause, go back, change a number")
     run(page, 2)
     wait(lambda: page.js("document.querySelectorAll('.jp-CodeCell')[2].querySelector('.ftlc-scene canvas')?.offsetWidth > 0"))
-    time.sleep(2.4)
+    time.sleep(1.8)
     d.go(*page.find(2, "1.2"))
     d.press()
     d.pull([(2, 0)] * 6, .15)
     d.release()
-    time.sleep(3)
+    time.sleep(2.2)
 
     d.scene([3, 4], "SQL over a million C++ structs", "the vector is not copied into a database")
     run(page, 3)
     time.sleep(.6)
     run(page, 4)
+    d.go(d.at[0] + 560, d.at[1] + 20, .3)
     wait(lambda: "Rome" in page.output(4))
     time.sleep(2.6)
 
@@ -178,6 +194,14 @@ def play(d: Demo):
            "<p>For people in Jupyter. For agents over MCP.</p><code>github.com/durjay/ftlc-kernel</code>", 3.5)
 
 
+@contextlib.contextmanager
+def empty_cache(home: Path):
+    from ftlc_kernel.engine import build_runner
+    os.environ["XDG_CACHE_HOME"] = str(home / "cache")
+    build_runner()
+    yield
+
+
 def dark(home: Path) -> Path:
     settings = home / "s/@jupyterlab/apputils-extension/themes.jupyterlab-settings"
     settings.parent.mkdir(parents=True)
@@ -188,7 +212,7 @@ def dark(home: Path) -> Path:
 def main(folder: Path):
     frames = folder / "frames"
     frames.mkdir(parents=True)
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t, jupyterlab(dark(Path(t)), CELLS, window=(f"--window-size={W},{H}", f"--force-device-scale-factor={SCALE}", "--hide-scrollbars")) as page:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t, empty_cache(Path(t)), jupyterlab(dark(Path(t)), CELLS, window=(f"--window-size={W},{H}", f"--force-device-scale-factor={SCALE}", "--hide-scrollbars")) as page:
         page.call("Emulation.setDeviceMetricsOverride", width=W, height=H, deviceScaleFactor=0, mobile=False)
         files = page.js("(b => b && [b.x + b.width / 2, b.y + b.height / 2])(document.querySelector('.jp-SideBar.jp-mod-left .lm-mod-current')?.getBoundingClientRect())")
         if files: page.mouse("mousePressed", *files), page.mouse("mouseReleased", *files)         # closes the file browser

@@ -6,9 +6,9 @@ stays alive, and shows its result before you have let go of the key. For people 
 [![Tests](https://github.com/durjay/ftlc-kernel/actions/workflows/tests.yml/badge.svg)](https://github.com/durjay/ftlc-kernel/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[![A number in a C++ cell is dragged and the plot follows; then surfaces, an animation, SQL, a crash and a replay](docs/media/demo.gif)](docs/media/demo.mp4?raw=true)
+[![A number in a C++ cell is dragged and the plot follows; then a library in one line, surfaces, an animation, SQL, a crash and a replay](docs/media/demo.gif)](docs/media/demo.mp4?raw=true)
 
-<p align="center"><sub>Recorded in JupyterLab in real time, nothing sped up. <a href="docs/media/demo.mp4?raw=true">Download it in full quality, with sound</a> (45 s, 6 MB).</sub></p>
+<p align="center"><sub>Recorded in JupyterLab in real time, nothing sped up. <a href="docs/media/demo.mp4?raw=true">Download it in full quality, with sound</a> (49 s, 7 MB).</sub></p>
 
 ## Why
 

@@ -51,7 +51,7 @@ on GitHub with the tag `v` and the version; the rest happens by itself.
 
 ## The demo in the README
 
-`python tools/demo.py out`, `python tools/music.py out`, then `swift tools/encode.swift out docs/media/demo.mp4` and `python tools/gif.py out docs/media/demo.gif 3.3 41.5 960 12`. It needs macOS, Chrome and numpy.
+`python tools/demo.py out`, `python tools/music.py out`, then `swift tools/encode.swift out docs/media/demo.mp4` and `python tools/gif.py out docs/media/demo.gif 3.3 45.6 960 12`. It needs macOS, Chrome and numpy.
 
 ## License
 
