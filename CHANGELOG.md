@@ -2,13 +2,12 @@
 
 Changes that users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com), the versions [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 0.6.0 (2027-01-01)
 
+- **Fixed in Replay, wrong in 0.1.0 to 0.5.0:** after `v[0] = 9` or `p.x = 5`, the value shown for all of `v` or `p` was the old one. Changes after a comma, as in `v.push_back(1), m.emplace(2, 3);`, and of parts, as in `p.list.push_back(1);`, were left out
 - **An agent can work in your open notebook**, in JupyterLab and VS Code: `ftlc-kernel mcp --notebook`. It sees your variables and tries code without changing them, and suggests cells that you run. [How to use it](docs/guide.md#in-your-open-notebook)
 - **A page to share:** `ftlc-kernel html notebook.ipynb` makes one HTML file in which surfaces turn and animations play without a kernel. [More](docs/guide.md#a-page-to-share)
 - `scanf`, `getchar` and `fgets(..., stdin)` ask for input below the cell, as `std::cin` does
-- Fixed in Replay: after `v[0] = 9` or `p.x = 5`, the value shown for all of `v` or `p` was the old one
-- Fixed in Replay: changes after a comma, as in `v.push_back(1), m.emplace(2, 3);`, and of parts, as in `p.list.push_back(1);`, were left out
 - Replay shows long vectors in `[ ]` like short ones, and long maps as `key: value`
 
 ## 0.5.0 (2027-01-01)
