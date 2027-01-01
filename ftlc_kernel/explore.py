@@ -101,6 +101,7 @@ def literals(code: str) -> list[Literal]:
     """The numbers that start a variable, as in `double angle = 45;`, not those of for loops."""
     def blank(m): return re.sub(r"[^\n]", " ", m.group())
     bare = re.sub(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"', blank, code, flags=re.S)
+    bare = re.sub(r"^[ \t]*%use\b.*", blank, bare, flags=re.M)
     out = []
     for m in re.finditer(rf"\b([A-Za-z_]\w*)\s*(?:=\s*|\{{\s*)(-?{NUMBER}\w*)(?=\s*(?:[;,}}\n#]|$))", bare):
         if re.search(r"\bfor\s*\([^;]*$", bare[:m.start()]): continue

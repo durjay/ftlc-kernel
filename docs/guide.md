@@ -3,6 +3,7 @@
 How to use ftlc-kernel. How it works inside is in [design.md](design.md).
 
 - [Cells](#cells)
+- [Libraries and your own files](#libraries-and-your-own-files)
 - [Showing results](#showing-results)
 - [Dragging, ranges and sliders](#dragging-ranges-and-sliders)
 - [Live](#live)
@@ -20,7 +21,43 @@ Variables, functions and classes stay from cell to cell. Define one again and th
 - Names of the standard library work without `std::` and without an include: `vector<int> v; sort(v.begin(), v.end());`
 - If a cell does not compile, nothing changes. After an exception, what ran before it stays. After a crash or an interrupt, the session is as it was before the cell.
 - A cell with a `main` runs as a program.
+- `std::cin` asks for a line below the cell. C's `scanf` and `stdin` get no input.
 - Tab after `.` or `->` lists members, also of local variables in the cell you are typing.
+
+## Libraries and your own files
+
+`#include "mine.h"` finds headers beside the notebook. For more, start a cell with `%use`. It counts for all later cells too.
+
+| Line | Brings in |
+|---|---|
+| `%use ./mylib` | The headers and sources of a folder. Files with a `main` are left out |
+| `%use util.cpp` | One file |
+| `%use json` | A library that is known to work: `cli11`, `doctest`, `eigen`, `fmt`, `glm`, `json`, `magic_enum`, `pugixml`, `range-v3`, `spdlog`, `stb`, `tinyxml2`, `toml++`, `yaml-cpp`, `zlib` |
+| `%use fmt@11.2.0` | Another version of it |
+| `%use owner/repository@v1.2 src/*.cpp` | Any library on GitHub, with the sources it needs. `-DNAME` and `-Ifolder` may follow |
+| `%use` | Lists what is in use |
+
+```cpp
+%use json
+#include <nlohmann/json.hpp>
+auto j = nlohmann::json::parse(R"({"city": "Oslo", "km": [3, 4.5]})");
+j["km"]
+```
+
+- A library is downloaded once, and then works offline. Name a version, and the notebook keeps giving the same results.
+- It is compiled with each cell, which takes 10 to 40 ms more for those measured (Apple M5 Pro). Changes to your files count at once.
+- Libraries must come as source: FTLC cannot link installed ones (`-lz`). One that FTLC cannot compile is refused, with the reason.
+- Variables inside a library start over in each cell, such as the level set by `spdlog::set_level`.
+
+**Unit tests** work with doctest. A failed check names its cell and line:
+
+```cpp
+%use doctest
+#include <doctest/doctest.h>
+int fac(int n) { return n < 2 ? 1 : n * fac(n - 1); }
+TEST_CASE("fac") { CHECK(fac(3) == 6); }
+doctest::Context().run()
+```
 
 ## Showing results
 
@@ -125,18 +162,19 @@ This is also the way to libraries that FTLC cannot link: `%%clang++ -framework A
 
 | | |
 |---|---|
+| `%use` | [Libraries and your own files](#libraries-and-your-own-files) |
 | `%vars` | Lists live variables |
 | `%flags -O3` | Sets compiler options |
 | `%reset` | Starts over |
 | `ftlc-kernel install` | Adds the kernel and the JupyterLab extension for your user. Only needed if Jupyter is in another environment, or with `--ftlc <path>` to choose a compiler. `--prefix <dir>` chooses a place |
 | `ftlc-kernel mcp` | The MCP server |
-| `ftlc-kernel agent` | JSON lines for programs: `{"code": "..."}`, `{"op": "vars"}` or `{"op": "reset"}` |
+| `ftlc-kernel agent` | JSON lines for programs: `{"code": "...", "input": "..."}`, `{"op": "vars"}` or `{"op": "reset"}` |
 
 ## Agents
 
 | Tool | Does |
 |---|---|
-| `run` | Runs a cell: output, value, diagnostics and a suggested fix |
+| `run` | Runs a cell: output, value, diagnostics and a suggested fix. `input` is what `std::cin` reads |
 | `try_values` | Runs a cell for many values of a number |
 | `find_value` | Finds the value that gives a wanted result |
 | `replay` | Lists every change of every variable, up to a crash. Or only some: those of `total`, those where `total > 1000`, steps 120 to 150, and the state then |
@@ -154,4 +192,5 @@ This is also the way to libraries that FTLC cannot link: `%%clang++ -framework A
 - **`ftlc-kernel: command not found`.** Activate the environment you installed it in.
 - **Numbers cannot be dragged.** The extension is new to a JupyterLab that was already open: reload the page.
 - **A variable "lived only in that cell".** Its type holds code, such as a `std::function`. [Why](design.md#values-that-hold-code)
+- **A library does not compile.** Its newest release may be too new for FTLC: try an older one, as in `%use fmt@11.2.0`.
 - **A cell runs into something FTLC does not support.** Try it in `%%clang++`, and please [report it](https://github.com/durjay/ftlc-kernel/issues).

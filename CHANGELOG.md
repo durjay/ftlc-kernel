@@ -2,6 +2,14 @@
 
 Changes that users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com), the versions [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+- **Your own code and libraries:** `#include "mine.h"` finds headers beside the notebook, `%use ./folder` compiles a folder of sources along, and `%use json` downloads a library. 15 popular ones are known to work, and `%use owner/repository@version` tries any other on GitHub
+- **`std::cin` asks for input** below the cell. Agents pass it along with the code. Before, it silently read nothing
+- **Unit tests:** `TEST_CASE("...") { ... }` of doctest works in cells, with the cell and line of a failed check
+- JSON values of nlohmann/json are shown as JSON
+- Fixed: after stopping a cell at the moment it showed something, the next cell could fail with "cannot open the cell image"
+
 ## 0.2.0 (2026-12-31)
 
 - **Fixed: `abs` without `std::` cut decimals off.** `abs(-1.5)` was 1, and large whole numbers came out wrong. It was so in 0.1.0 and 0.1.1; `std::abs` and `fabs` were right

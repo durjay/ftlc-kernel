@@ -113,12 +113,12 @@ def lab(tmp_path_factory):
         yield page
 
 
-def run(page, cell):
+def run(page, cell, done=True):
     x, y = page.js(f"(b => [b.left + 8, b.y + 12])(document.querySelectorAll('.jp-CodeCell')[{cell}].querySelector('.cm-content').getBoundingClientRect())")
     page.mouse("mousePressed", x, y), page.mouse("mouseReleased", x, y)
     before = page.js(f"document.querySelectorAll('.jp-CodeCell')[{cell}].querySelector('.jp-InputPrompt').textContent")
     for kind in ("keyDown", "keyUp"): page.call("Input.dispatchKeyEvent", type=kind, key="Enter", code="Enter", windowsVirtualKeyCode=13, modifiers=2)
-    wait(lambda: (now := page.js(f"document.querySelectorAll('.jp-CodeCell')[{cell}].querySelector('.jp-InputPrompt').textContent")) != before and "*" not in now)
+    if done: wait(lambda: (now := page.js(f"document.querySelectorAll('.jp-CodeCell')[{cell}].querySelector('.jp-InputPrompt').textContent")) != before and "*" not in now)
 
 
 def test_drag_a_plot(lab):
@@ -406,3 +406,26 @@ def test_scenes(tmp_path_factory):
         if "SHOT8" in os.environ: page.shot(os.environ["SHOT8"])
         page.mouse("mouseReleased", x, y)
         wait(lambda: page.status() == "" and page.js(scene + ".length") == 2 and clock() == 2.03)
+
+
+def test_libraries_and_input(tmp_path_factory):
+    cells = ['%use ./mine@2\n#include "half.h"\ndouble w = 3.0;\nplot([&](double x) { return half(x * w); }, 0, 1)', 'string who; cout << "name? "; cin >> who; "hi " + who']
+    d = tmp_path_factory.mktemp("libraries")
+    with jupyterlab(d, cells) as page:
+        (d / "work/mine@2").mkdir()
+        (d / "work/mine@2/half.h").write_text("double half(double);\n")
+        (d / "work/mine@2/half.cpp").write_text("double half(double x) { return x / 2; }\n")
+        run(page, 0)
+        wait(lambda: page.picture(0))
+        before = page.picture(0)
+        at = page.drag(0, "3.0", 40)
+        wait(lambda: page.picture(0) != before)
+        page.mouse("mouseReleased", *at)
+        wait(lambda: page.status() == "")
+        page.mouse("mouseReleased", *page.drag(0, "2", 40))   # the version is no number to drag
+        assert "%use ./mine@2" in page.source(0)
+        run(page, 1, done=False)
+        wait(lambda: page.js("document.activeElement.matches('.jp-Stdin-input')"))
+        page.call("Input.insertText", text="Ada")
+        for kind in ("keyDown", "keyUp"): page.call("Input.dispatchKeyEvent", type=kind, key="Enter", code="Enter", windowsVirtualKeyCode=13, text="\r" if kind == "keyDown" else "")
+        wait(lambda: "hi Ada" in page.output(1))

@@ -21,6 +21,7 @@ TOKEN = re.compile(r'''
   | (?P<op>::|->\*?|\+\+|--|<<=|<=>|&&|\|\||<<|[-+*/%&|^!=<>]=|\.\.\.|.)
 ''', re.X | re.S)
 
+TEST = re.compile(r"(?:TYPED_|TEMPLATE_)?(?:TEST|SCENARIO)(?:_[A-Z_]+)?$")        # of doctest, Catch2 and GoogleTest
 OPEN, CLOSE = {"(": ")", "[": "]", "{": "}"}, {")", "]", "}"}
 BUILTIN = set("void bool char short int long float double signed unsigned wchar_t char8_t char16_t char32_t "
               "__int128 _Float16 _Bool size_t".split())
@@ -287,6 +288,10 @@ class Splitter:
                 self.add("decl", a, e, name="" if fwd else name, key=("forward " if fwd else "type ") + (name or self.cut(a, e)))
                 return e
             return self.declaration(a, i + 1) or self.plain(a)
+        if TEST.match(s) and self.s(i + 1) == "(" and self.s(b := self.close(i + 1)) == "{":       # TEST_CASE("...") { ... }
+            e = self.close(b)
+            self.add("decl", a, e, key=" ".join(self.cut(a, b).split()))
+            return e
         if s in CONTROL or s == "{":
             if s in ("if", "for", "while", "do", "switch", "try", "{", "return", "throw", "delete", "goto"):
                 e = self.statement(i)

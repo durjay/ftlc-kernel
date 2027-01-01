@@ -106,6 +106,21 @@ FTLC first compiles the cell as written. If it does not know a name, and the nam
 `using std::name;` and compiles again, about 8 ms once per name and session. A cell that compiles by itself never changes its meaning. If a later
 cell defines the name itself, as in `int max = 3;`, older cells go on meaning the one of `std`.
 
+## Libraries and input
+
+FTLC links only what it compiles, so `%use` ([libraries.py](../ftlc_kernel/libraries.py)) adds folders to search and source files to each compile. That is
+fast enough to need no cache of object files: a small cell compiles in 21 ms, and in 58 ms with the 30 sources of yaml-cpp (Apple M5 Pro).
+
+- **Known libraries** are pinned to a commit, since a tag can be moved. The archives of GitHub and GitLab name their commit, and another one is refused.
+- For a version you name, the kernel notes its commit at the first download and stays with it.
+- Links in an archive are left out, and so is every path that leaves its folder. Nothing of a library runs at download, but its code runs with your rights once a cell uses it.
+- A file named `VERSION` would be taken for `<version>` on a disk that ignores capitals. Such files are hidden from the search.
+- A library is compiled once when it is added, so that a broken one fails there and not in every later cell.
+- Trials and live runs download nothing.
+
+**`std::cin`** reads a file that is the standard input of all cells. When it is at the end, the cell sends a frame as for an output and waits; the kernel
+asks the front end, appends the line and answers. What a cell leaves unread is dropped.
+
 ## Live notebooks
 
 With Live on, a cell runs 150 ms after the last key. The reply names the cells that use what it defined, and those run next, in the order of the
@@ -234,7 +249,7 @@ In both cases, using a variable whose class was redefined with another layout is
 
 ## Limits
 
-- Function-local `static`s, `rand()` and the format settings of `std::cout` start over in each cell.
+- Function-local `static`s, `rand()` and the format settings of `std::cout` start over in each cell, and so do variables inside libraries.
 - Replaced variables are leaked, since something may still point at them. `%reset` frees everything.
 - The loaders rely on details of the executables FTLC writes. The macOS one stops with an error on a layout it does not know.
 - On Linux, the speed has only been measured in a virtual machine with Arm on an Apple silicon Mac: about 20 ms for a small cell at `-O1`. Inside a cell, `sudo` does not work there.
@@ -247,7 +262,7 @@ In both cases, using a variable whose class was redefined with another layout is
 
 | Tool | Does |
 |---|---|
-| `run(code, timeout_seconds = 30)` | Runs a cell. Answers with the status, output, value, diagnostics and a suggested fix; PNG, JPEG, GIF and WebP come as images |
+| `run(code, timeout_seconds = 30, input = "")` | Runs a cell, where `std::cin` reads `input`. Answers with the status, output, value, diagnostics and a suggested fix; PNG, JPEG, GIF and WebP come as images |
 | `replay(code, show = 40, find, first, last)` | [Every step](#replay) of a run: a summary and the first and last steps, or those that `find` (`total`, `total > 1000`) or `first` and `last` name, with the state after them. Calls with the same code look at the same run until the session changes |
 | `variables()` | Name and value of every live variable |
 | `reset()` | Starts over |

@@ -18,7 +18,7 @@ def kc():
 
 def run(kc, code):
     msgs = []
-    reply = kc.execute_interactive(code, timeout=20, output_hook=msgs.append)["content"]
+    reply = kc.execute_interactive(code, allow_stdin=False, timeout=20, output_hook=msgs.append)["content"]
     return reply, [(m["msg_type"], m["content"]) for m in msgs]
 
 
@@ -60,6 +60,27 @@ def test_interrupt(kc):
     assert m["content"]["ename"] == "Interrupted"
     while (got := run(kc, "v"))[0]["status"] == "aborted": pass          # Jupyter cancels what comes in the moment after an error
     assert dict(got[1])["execute_result"]["data"]["text/plain"] == "[1, 2]"
+
+
+def test_input(kc):
+    def go(code, answer):
+        return kc.execute_interactive(code, allow_stdin=True, timeout=20, output_hook=got.append, stdin_hook=answer)["content"]
+    got, left = [], ["3", "4"]
+    assert go("int p, q; cin >> p >> q; p + q", lambda m: kc.input(left.pop(0)))["status"] == "ok" and not left
+    assert [m["content"]["data"]["text/plain"] for m in got if m["msg_type"] == "execute_result"] == ["7"]
+    r = go("cin >> p;", lambda m: kc.km.interrupt_kernel())  # stopped while it waits
+    assert r["ename"] == "Interrupted"
+    while (got2 := run(kc, "p"))[0]["status"] == "aborted": pass
+    assert dict(got2[1])["execute_result"]["data"]["text/plain"] == "3"
+    r, m = run(kc, "int none = 1; cin >> none;")             # a front end that cannot ask, such as nbconvert
+    assert r["status"] == "ok" and "no more input" in "".join(c["text"] for k, c in m if k == "stream")
+
+
+def test_use(kc, tmp_path):
+    (tmp_path / "a.cpp").write_text("int from_file() { return 9; }\n")
+    r, m = run(kc, f"%use {tmp_path}/a.cpp\nint from_file(); from_file()")
+    assert dict(m)["execute_result"]["data"]["text/plain"] == "9" and "a.cpp" in dict(m)["stream"]["text"]
+    assert "a.cpp" in "".join(c["text"] for k, c in run(kc, "%use")[1] if k == "stream")
 
 
 def test_magics_and_help(kc):

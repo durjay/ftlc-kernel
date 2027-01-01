@@ -7,7 +7,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
 from . import __version__, explore, replay
-from .engine import Result, Session
+from .engine import Result, Session, once
 
 IMAGES = ("image/png", "image/jpeg", "image/gif", "image/webp")      # what models can look at; SVG goes as text
 LIMIT = 20_000                                                       # characters of one kind of output
@@ -113,14 +113,17 @@ class Server:
         if failed: raise ToolError(f"the C++ session does not work: {failed}. It needs FTLC (https://rysana.com/ftlc; the FTLC variable can name the program) and a C compiler, cc")
         return late
 
-    async def run(self, code: str, timeout_seconds: float = 30) -> CallToolResult:
+    async def run(self, code: str, timeout_seconds: float = 30, input: str = "") -> CallToolResult:
         """Run C++23 code in the live session and get its output, the value of a last expression, and any errors.
 
         Errors name the line in `code` and may come with a corrected version. If the code does not compile, crashes or exceeds
         timeout_seconds, nothing it did to the session's variables remains (files and network are not undone). After an uncaught
         exception, what ran before it is kept. jup::display(mime, data) returns an image/png or other data; plot(f, from, to),
         plot(ys), plot(xs, ys), bars(ys) or bars(names, ys) returns the range, the extremes and some points in words.
-        surface(f) does so for z = f(x, y), and animate(seconds, [&](Frame& f) { f.circle(x, y, r); }) tells what is where at five moments."""
+        surface(f) does so for z = f(x, y), and animate(seconds, [&](Frame& f) { f.circle(x, y, r); }) tells what is where at five moments.
+
+        `input` is what std::cin reads. Lines like these at the top of the code bring in files and libraries, for all later cells too:
+        %use ./folder (headers and sources), %use fmt or json, eigen, yaml-cpp, ... (%use alone lists them), %use owner/repository@version src/*.cpp."""
         text, shown, r = {"stdout": Capped(), "stderr": Capped()}, [], None
 
         def display(mime, data):
@@ -129,7 +132,8 @@ class Server:
         def work(s):
             nonlocal r
             self.replayed = None
-            r = s.execute(code, lambda name, t: text[name].add(t), display, on_rich=lambda x: display(f"text/plain;{type(x).__name__.lower()}", x.text().encode()))
+            r = s.execute(code, lambda name, t: text[name].add(t), display, on_rich=lambda x: display(f"text/plain;{type(x).__name__.lower()}", x.text().encode()),
+                          ask=once(input))
         late = await self.use(work, max(0.1, min(timeout_seconds, 3600)))
         if late and r.status == "interrupted": r.error = dict(name="Timeout", message=f"stopped after {timeout_seconds:g} s; {r.error['message']}")
         parts, images = [report(code, r)], []

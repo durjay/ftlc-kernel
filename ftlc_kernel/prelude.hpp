@@ -164,10 +164,12 @@ template <class T> void check(int id, const char* name) {
   if (slot(id).type != w.hash) throw Stale{name};
 }
 
+template <class T> concept Dumps = requires(const T& v) { std::string_view(v.dump(2)); };       // JSON of nlohmann
 template <class T> void show(const T& v) {
   if constexpr (requires { v._jup_show_(); }) v._jup_show_();                    // a Figure of plot.hpp
   else if constexpr (requires { std::string_view(v._repr_html_()); }) jup::html(v._repr_html_());
   else if constexpr (requires { std::string_view(v._repr_svg_()); }) jup::svg(v._repr_svg_());
+  else if constexpr (Dumps<T>) jup::display("text/plain;result", v.dump(2));
   else jup::display("text/plain;result", ftl::debug_string(v));
 }
 template <class F> int guard(F&& f) {

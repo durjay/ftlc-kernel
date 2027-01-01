@@ -7,7 +7,7 @@ import codecs, hashlib, json, os, re, select, shlex, shutil, signal, socket, sql
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
-from . import fastsql, languages, names as short, native, plot, scene
+from . import fastsql, languages, libraries, names as short, native, plot, scene
 from .complete import NOT_MEMBERS, STD, place, receiver
 from .split import Incomplete, Item, idents, split
 
@@ -49,6 +49,12 @@ class Result:
     stale: list = field(default_factory=list)      # ids of cells that use what this one defined
 
     def as_dict(self): return {k: v for k, v in self.__dict__.items()}
+
+
+def once(text: str) -> Callable[[], str | None] | None:
+    """An `ask` for Session.execute that gives this text and then ends."""
+    it = iter([text] if text else [])
+    return lambda: next(it, None)
 
 
 def cache_dir() -> Path:
@@ -94,6 +100,10 @@ class Session:
         self.trace: list | None = None      # takes the steps of a Python cell, see replay.py
         self.quick = False           # compile at -O0, for cells that run briefly
         self.level = self.flags      # the flags of the cell being compiled
+        self.libs: dict[str, libraries.Library] = {}     # what %use brought in
+        self.ask: Callable[[], str | None] | None = None  # gives a line for std::cin
+        self.unasked = False
+        self.typed = open(self.dir / "input", "a+b", buffering=0)      # standard input of the cells
         self.reset()
 
     def _has_number_file(self) -> bool:
@@ -130,7 +140,7 @@ class Session:
         ours, theirs = socket.socketpair()
         self.out_r, out_w = os.pipe()
         self.err_r, err_w = os.pipe()
-        self.proc = subprocess.Popen([str(self.runner), str(theirs.fileno())], stdin=subprocess.DEVNULL, stdout=out_w,
+        self.proc = subprocess.Popen([str(self.runner), str(theirs.fileno())], stdin=self.typed, stdout=out_w,
                                      stderr=err_w, pass_fds=[theirs.fileno()], start_new_session=True,
                                      env={**os.environ, "OBJC_DISABLE_INITIALIZE_FORK_SAFETY": "YES"})      # %%objc in a process that forks before each cell
         os.close(out_w), os.close(err_w), theirs.close()
@@ -152,6 +162,7 @@ class Session:
 
     def close(self):
         self._stop()
+        self.typed.close()
         if self.wake_r >= 0: os.close(self.wake_r), os.close(self.wake_w)
         self.wake_r = -1
         shutil.rmtree(self.dir, ignore_errors=True)
@@ -230,6 +241,7 @@ class Session:
         if '#include "plot.hpp"' in extra:
             at = "".join(f'{{{c_text(k)}, {v!r}}}, ' for k, v in self.at.items())
             lines.append(f"namespace __jup {{ const Input inputs[] = {{{at}{{nullptr, 0}}}}; }}")
+        if "cin" in used: lines.append('#include "input.hpp"')
         if any("jup_native" in e.item.ids for e in [*old, *body]): lines.append('#include "native.hpp"')
         if any("__jrec" in e.item.ids for e in body): lines.append('#include "replay.hpp"')
         if any("__jup" in e.item.ids for e in body): lines.append('#include "sql.hpp"')
@@ -338,11 +350,11 @@ class Session:
     def execute(self, code: str, on_output: Callable[[str, str], None] = lambda s, t: None,
                 on_display: Callable[[str, bytes], None] = lambda m, d: None, cell_id: str = "", keep: bool = True,
                 on_rich: Callable[[plot.Plot | languages.Table], None] | None = None, trial: bool = False,
-                inputs: dict | None = None, auto: bool = False, trace: list | None = None) -> Result:
+                inputs: dict | None = None, auto: bool = False, trace: list | None = None, ask: Callable[[], str | None] | None = None) -> Result:
         """Run one cell. SIGINT stops it, when called on the main thread; interrupt() does from anywhere.
         A plot or table goes to on_rich, or as SVG or HTML to on_display. A trial runs the cell and then puts the session back as it was.
         `inputs` are positions of sliders, by label. `auto` marks a run nobody asked for: it may change a variable of another cell only if
-        that cell ran since this one did, so once. Otherwise it becomes a trial."""
+        that cell ran since this one did, so once. Otherwise it becomes a trial. `ask` gives the next line for std::cin, or None at the end."""
         main = threading.current_thread() is threading.main_thread()
         self.interrupted = False
         try: os.read(self.wake_r, 4096)
@@ -356,6 +368,7 @@ class Session:
 
         def show(mime, data):
             nonlocal drawn
+            if mime == "application/x-jup-input": return self._feed()
             if mime == "application/x-jup-stat": return rich(plot.Stat(data))
             if mime == "application/x-jup-slider": return rich(plot.Slider(data))
             if mime.startswith("application/x-jup-surface"): return rich(scene.Surface(mime, data))
@@ -375,16 +388,74 @@ class Session:
         if cell_id and self.at and not trial: self.inputs[cell_id] = self.at
         self.auto, self.trace = auto, trace
         self.epoch += not trial
+        self.ask, self.unasked = None if trial or auto else ask, False
+        self.typed.truncate(0), self.typed.seek(0)       # shared with the cells: what the last one left unread is gone
+        whole, (code, wanted) = code, libraries.take(code)
         try:
+            for spec in wanted:
+                if bad := self._use(spec, on_output, download=not trial and not auto): return bad
+            if wanted and not code.strip(): return Result(cell=f"In[{self.count}]")
             if m := languages.MAGIC.match(code): r = self._other_language(m, code[m.end():], on_output, show, rich, cell_id, trial)
             else: r = self._execute(code, on_output, show, cell_id, keep, trial)
             if cell_id and keep and not trial and not r.held and r.status in ("ok", "runtime_error"): self._note_uses("" if m and native.find(m.group(1)) else code, cell_id, r)      # those use nothing of others
+            if self.unasked and not trial: r.warnings.append("the cell read std::cin, but there was no more input")
+            if wanted and r.fixed_code: r.fixed_code = "\n".join(a if libraries.LINE.fullmatch(a) else b for a, b in zip(whole.split("\n"), r.fixed_code.split("\n")))
             return r
         finally:
             if trial:
                 self.count, self.seq, self.slots, numbers = was
                 if numbers is not None: self.numbers.write_bytes(numbers)
             if main: signal.signal(signal.SIGINT, before if before is not None else signal.default_int_handler)
+
+    # ---- libraries and input
+    def _search(self) -> list[str]:
+        """Where headers are found: ours, those beside the notebook, those of libraries."""
+        return ["-I", str(HERE), "-iquote", os.getcwd(), *(a for l in self.libs.values() for a in l.headers())]
+
+    def _use(self, spec: str, on_output, download: bool) -> Result | None:
+        """One %use line. Returns what went wrong, if anything did; then the session has the libraries it had."""
+        def failed(name, message, status="runtime_error"): return Result(cell=f"In[{self.count}]", status=status, error=dict(name=name, message=message))
+
+        def run(command):
+            p = self.compiler = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
+            if self.interrupted: p.kill()
+            _, said = p.communicate()
+            self.compiler = None
+            return p.returncode, said
+
+        say = lambda text: on_output("stdout", text)
+        if not spec:
+            say("".join(f"{l}\n" for l in self.libs.values()) or "no libraries in use\n")
+            say(f"%use ./folder, %use owner/repository@version, or one of: {', '.join(libraries.KNOWN)}\n")
+            return None
+        try: lib = libraries.find(spec, Path.cwd(), cache_dir() / "libraries", run, say, download)
+        except (libraries.LibraryError, OSError) as e:
+            if self.interrupted: return failed("Interrupted", "stopped; the library is not in use", "interrupted")
+            return failed("LibraryError", str(e))
+        had = self.libs.get(lib.name)
+        if had and (had.root, had.version, had.sources, had.defines) == (lib.root, lib.version, lib.sources, lib.defines): return None
+        before, self.libs = self.libs, {**self.libs, lib.name: libraries.prepared(lib, self.dir / "headers" / re.sub(r"\W", "_", f"{lib.name} {len(self.libs)}"))}
+        if lib.files():
+            # Found out now, as otherwise every later cell would fail.
+            path = self.dir / "use.cpp"
+            path.write_text("int main() {}\n")
+            code, said = run([self.ftlc, *self.flags, *self._search(), "-w", str(path), *map(str, lib.files()), "-o", str(self.dir / "use")])
+            if code:
+                self.libs = before
+                if self.interrupted: return failed("Interrupted", "stopped; the library is not in use", "interrupted")
+                said = "\n".join(l for l in said.splitlines() if not l.startswith("experimental:"))
+                return failed("LibraryError", f"{lib.name} does not compile with FTLC, so it is not in use:\n{said[:3000]}")
+        say(f"{lib}\n")
+        return None
+
+    def _feed(self):
+        """A cell waits for std::cin: puts the next line into its standard input, or nothing at the end."""
+        line = self.ask() if self.ask else None
+        if line is None: self.unasked = True
+        else:
+            at = os.lseek(self.typed.fileno(), 0, os.SEEK_CUR)          # the cell reads through the same position
+            self.typed.write((line if line.endswith("\n") else line + "\n").encode())
+            os.lseek(self.typed.fileno(), at, os.SEEK_SET)
 
     def _other_language(self, magic, code, on_output, on_display, on_rich, cell_id, trial) -> Result:
         """A cell that starts with %%sql, %%js, %%lua or %%py."""
@@ -524,7 +595,7 @@ class Session:
         src, _ = self._program(old, steps, new, (), lambda e: id(e) not in new and e.owner not in fresh)
         path = self.dir / "const.cpp"
         path.write_text(src)
-        p = subprocess.run([self.ftlc, *self.flags, "-fsyntax-only", "-w", "-ferror-limit=0", "-I", str(HERE), "--diagnostics-format=json", str(path)],
+        p = subprocess.run([self.ftlc, *self.flags, *self._search(), "-fsyntax-only", "-w", "-ferror-limit=0", "--diagnostics-format=json", str(path)],
                            capture_output=True, text=True, errors="replace", timeout=5)
         if not p.returncode: return ""
         for line in p.stderr.splitlines():
@@ -838,7 +909,7 @@ class Session:
         path.write_text(src)
         pie = ["-pie"] if sys.platform == "linux" else []        # the Linux loader needs it; macOS programs always are
         same = [f"-fnumber-file={self.numbers}", "-DJUP_STABLE_NUMBERS"] if self.stable and name == "cell.cpp" else []
-        p = self.compiler = subprocess.Popen([self.ftlc, *self.level, *pie, *same, "-I", str(HERE), "--diagnostics-format=json", str(path), "-o", str(self.exe)],
+        p = self.compiler = subprocess.Popen([self.ftlc, *self.level, *pie, *same, *self._search(), "--diagnostics-format=json", str(path), *(str(f) for l in self.libs.values() for f in l.files()), "-o", str(self.exe)],
                                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
         if self.interrupted: p.kill()                             # it came before there was a process to stop
         _, stderr = p.communicate()
@@ -915,7 +986,9 @@ class Session:
                 elif ev == "display":
                     self._drain(on_output)
                     try: on_display(a.decode(), b)
-                    finally: self.ctl.sendall(b"k")
+                    finally:
+                        if self.interrupted and started: os.kill(self.pid, signal.SIGKILL); started = False       # not one more step
+                        else: self.ctl.sendall(b"k")
                 elif ev == "error":
                     res.status, res.error = "runtime_error", dict(name=a.decode(errors="replace"), message=b.decode(errors="replace"))
                 elif ev == "crash":
@@ -959,7 +1032,7 @@ class Session:
 
         def ftlc(src, *args):
             path.write_text(src)
-            return subprocess.run([self.ftlc, *self.flags, *args, "-I", str(HERE), str(path)], capture_output=True, text=True, errors="replace", timeout=2)
+            return subprocess.run([self.ftlc, *self.flags, *args, *self._search(), str(path)], capture_output=True, text=True, errors="replace", timeout=2)
         seq, slots = self.seq, self.slots
         try:
             if re.search(r'#\s*include\s*(?:"|<[^>]*[./])', includes): words |= idents(ftlc(includes, "-E", "-P").stdout)
@@ -1006,6 +1079,7 @@ class Session:
 
     def is_complete(self, code: str) -> str:
         if languages.MAGIC.match(code): return "complete"
+        code = libraries.take(code)[0]
         try: split(code, (), self._variables())
         except Incomplete: return "incomplete"
         return "complete"

@@ -7,7 +7,7 @@ line goes without.
 from __future__ import annotations
 import math, re, struct
 from dataclasses import dataclass, field
-from . import languages, names as short
+from . import languages, libraries, names as short
 from .split import OPEN, SPEC, Incomplete, Item, lex, split
 
 STEPS, ROOM = 50_000, 1 << 25
@@ -394,6 +394,7 @@ def read(data: bytes, sites: list) -> tuple[list, bool]:
 
 def record(s, code: str, cell_id: str = "", inputs: dict | None = None) -> Replay:
     """Runs the cell as a trial. ValueError if there is nothing to replay."""
+    code = libraries.take(code)[0]
     quiet = dict(on_output=lambda n, t: None, on_display=lambda m, d: None, on_rich=lambda x: None)
     if m := languages.MAGIC.match(code):
         if languages.NAMES.get(m.group(1)) != "py": raise ValueError("only C++ and Python cells can be replayed")

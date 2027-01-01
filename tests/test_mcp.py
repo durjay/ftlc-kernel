@@ -38,6 +38,14 @@ def test_tools_and_state():
     with_client(t)
 
 
+def test_input_and_libraries(tmp_path):
+    (tmp_path / "t.hpp").write_text("inline int t(int x) { return 3 * x; }\n")
+    async def go(c):
+        assert "value:\n7" in await run(c, "int a, b; cin >> a >> b; a + b", input="3 4")
+        assert "value:\n12" in await run(c, f'%use {tmp_path}/t.hpp\n#include "t.hpp"\nt(4)')
+    with_client(go)
+
+
 def test_many_values():
     async def t(c):
         await run(c, "double k = 2;")

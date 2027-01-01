@@ -30,9 +30,9 @@ def install(args):
 def agent():
     """One JSON request per line on stdin, one JSON result per line on stdout.
 
-    {"code": "...", "cell_id": "a"} runs a cell; {"op": "vars"} reads the live variables; {"op": "reset"} starts over.
+    {"code": "...", "cell_id": "a", "input": "..."} runs a cell, where std::cin reads input; {"op": "vars"} reads the live variables; {"op": "reset"} starts over.
     """
-    from .engine import Session
+    from .engine import Session, once
     s = Session()
     try:
         for line in sys.stdin:
@@ -45,7 +45,7 @@ def agent():
                 elif op == "run":
                     text, shown = {"stdout": "", "stderr": ""}, []
                     def add(n, t): text[n] += t
-                    r = s.execute(q["code"], add, lambda m, d: shown.append(dict(mime=m, data=d.decode(errors="replace"))), str(q.get("cell_id", "")))
+                    r = s.execute(q["code"], add, lambda m, d: shown.append(dict(mime=m, data=d.decode(errors="replace"))), str(q.get("cell_id", "")), ask=once(q.get("input", "")))
                     out = dict(r.as_dict(), **text, display=shown)
                 else: out = dict(status="bad_request", error=dict(name="BadRequest", message=f"unknown op {op!r}"))
             except (ValueError, KeyError, AttributeError) as e:

@@ -1,9 +1,10 @@
 """The Jupyter kernel: maps Session results to the Jupyter message protocol."""
 from __future__ import annotations
-import base64, json, threading, time
+import base64, json, signal, threading, time
 from ipykernel.kernelbase import Kernel
 from . import __version__
 from .engine import Session
+from .libraries import take
 from . import explore, replay
 from .plot import Family, Plot, Slider, Stat
 from .scene import Animation, Surface
@@ -54,7 +55,7 @@ class FtlcKernel(Kernel):
         s = self.session_cpp
         ok = dict(status="ok", execution_count=self.execution_count, payload=[], user_expressions={})
         if not code.strip(): return ok
-        if code.lstrip().startswith("%") and not code.lstrip().startswith("%%"): return self._magic(code.strip(), ok)
+        if code.lstrip().startswith("%") and not code.lstrip().startswith("%%") and not take(code)[1]: return self._magic(code.strip(), ok)
 
         def display(mime, data):
             if silent: return
@@ -72,6 +73,7 @@ class FtlcKernel(Kernel):
         def rich(x):
             if not silent: self.send_response(self.iopub_socket, "display_data", dict(data=x.bundle(), metadata=dict(ftlc_plot=True) if isinstance(x, (Animation, Family, Plot, Slider, Stat, Surface)) else {}))
 
+        self._allow_stdin = allow_stdin
         s.count = self.execution_count - 1               # diagnostics name the cell as the notebook shows it
         # While a number is dragged (labextension/static/lab.js), a cell should compile fast, unless its own work takes longer than that saves.
         meta = cell_meta or {}
@@ -90,7 +92,7 @@ class FtlcKernel(Kernel):
                 s.quick = False
                 stop.cancel()
         try: r = s.execute(code, (lambda n, t: None) if silent else self._text, display, cell_id or "", on_rich=rich, trial=trial,
-                          inputs=meta.get("ftlc_inputs"), auto=bool(auto))
+                          inputs=meta.get("ftlc_inputs"), auto=bool(auto), ask=self._ask if allow_stdin else None)
         finally:
             s.quick = False
             stop.cancel()
@@ -111,6 +113,16 @@ class FtlcKernel(Kernel):
         # The whole result travels with the error, so an agent on the Jupyter protocol needs no text parsing.
         if not silent: self.send_response(self.iopub_socket, "error", dict(err, ftlc=info))
         return dict(err, status="error", execution_count=self.execution_count, ftlc=info)
+
+    def _ask(self) -> str | None:
+        """A line for std::cin, typed below the cell. None if the cell was stopped meanwhile."""
+        def stop(*_):
+            self.session_cpp.interrupt()
+            raise KeyboardInterrupt
+        before = signal.signal(signal.SIGINT, stop)
+        try: return self.raw_input("")
+        except KeyboardInterrupt: return None
+        finally: signal.signal(signal.SIGINT, before)
 
     def _explore(self, code, want, seek, cell_id, show):
         """Many trials for one request: see explore.py. The extension asks for them with a number of the cell (from, to) or a slider (input)."""
@@ -147,7 +159,7 @@ class FtlcKernel(Kernel):
         elif words[0] == "%vars":
             self._text("stdout", "".join(f"{k} = {v}\n" for k, v in s.inspect_state().items()))
         else:
-            msg = f"unknown magic {words[0]}; there are %vars, %flags [options], %reset, and %%c, %%sql, %%js, %%lua, %%py, %%rust, %%swift, %%go, %%objc, ... at the start of a cell"
+            msg = f"unknown magic {words[0]}; there are %use, %vars, %flags [options], %reset, and %%c, %%sql, %%js, %%lua, %%py, %%rust, %%swift, %%go, %%objc, ... at the start of a cell"
             err = dict(ename="UnknownMagic", evalue=msg, traceback=[msg])
             self.send_response(self.iopub_socket, "error", err)
             return dict(err, status="error", execution_count=self.execution_count)

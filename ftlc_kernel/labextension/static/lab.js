@@ -22,6 +22,7 @@
   // The number at a position of the document: where it is, and its text after any number of steps.
   function numberAt(state, tree, pos) {
     const line = state.doc.lineAt(pos);
+    if (/^\s*%/.test(line.text)) return null;             // the version in `%use fmt@12.2.1`
     for (const m of line.text.matchAll(NUMBER)) {
       const [all, digits, exponent = "", suffix] = m;
       let from = line.from + m.index;

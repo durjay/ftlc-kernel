@@ -48,6 +48,7 @@ Now drag the `3.0` sideways. [The tour](examples/tour.ipynb) shows every other f
 | **Plot and animate** | `plot`, `bars`, `surface` and `animate`, in C++, Python, JavaScript and Lua |
 | **Replay** | Step through a cell forwards and backwards, or jump to where `n > 1000`. After a crash, see the last step before it |
 | **Live** | Cells run while you type, and so do the cells that depend on them |
+| **Use libraries** | `%use json`, `%use eigen`, `%use ./mylib` or any on GitHub that FTLC can compile, and it is there in the same cell |
 | **Leave out the boilerplate** | `vector<int> v; sort(v.begin(), v.end());` works without `std::` and without an `#include` |
 
 The [guide](docs/guide.md) explains each of them.

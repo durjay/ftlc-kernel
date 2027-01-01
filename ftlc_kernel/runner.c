@@ -123,6 +123,7 @@ int main(int argc, char** argv) {
         for (char c; n < sizeof line - 1;) {
             if (read(ctl, &c, 1) != 1) _exit(0);
             if (c == '\n') break;
+            if (c == 'k' && !n) continue;                // the answer to a cell that was stopped while it waited in api_display
             line[n++] = c;
         }
         line[n] = 0;

@@ -21,6 +21,9 @@ jobs:
       - run: curl -fsSL https://ftlc.sh | bash && ~/.ftlc/bin/ftlc --version
       - run: pip install -e '.[languages,mcp,test,lab]'
       - run: python -m pytest -n 3 --ignore tests/test_lab.py
+      - name: The libraries of %use
+        run: python -m pytest -n 3 --dist load tests/test_libraries.py -k known
+        env: { FTLC_KERNEL_DOWNLOADS: 1 }
       - name: A browser, which GitHub's Arm machine does not have
         if: matrix.os == 'ubuntu-24.04-arm'
         run: |

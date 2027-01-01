@@ -41,7 +41,7 @@ template <class T> constexpr bool wrapper() {
   return false;
 }
 template <class T> concept Wrapper = !Text<T> && !Range<T> && !Maybe<T> && !tuple<T> && !variant<T> && wrapper<T>();
-template <class T> concept Struct = !Wrapper<T> && !atomic<T> && !Text<T> && !Range<T> && !Maybe<T> && !tuple<T> && !variant<T> && (parts<T>() > 0);
+template <class T> concept Struct = !Wrapper<T> && !atomic<T> && !Text<T> && !Range<T> && !Maybe<T> && !tuple<T> && !variant<T> && (parts<T>() > 0) && !__jup::Dumps<T>;
 template <class T> struct element { using type = std::remove_cvref_t<decltype(*std::begin(std::declval<T&>()))>; };
 template <class T> requires requires { typename T::value_type; } struct element<T> { using type = typename T::value_type; };      // vector<bool>
 
@@ -58,7 +58,8 @@ template <class T> void json(std::string& out, T& v, int depth = 0) {
   using U = std::remove_cv_t<T>;
   if (depth > 100) throw std::runtime_error("a value is nested too deeply to share");
   auto number = [&](auto x) { char t[64]; out.append(t, std::to_chars(t, t + 64, x).ptr); };
-  if constexpr (std::is_same_v<U, bool>) out += v ? "true" : "false";
+  if constexpr (__jup::Dumps<U>) out += v.dump();
+  else if constexpr (std::is_same_v<U, bool>) out += v ? "true" : "false";
   else if constexpr (std::is_same_v<U, char>) quote(out, std::string_view(&v, 1));
   else if constexpr (std::is_enum_v<U>) number((long long)v);
   else if constexpr (std::is_integral_v<U>) number(+v);
@@ -163,8 +164,9 @@ struct Shown {};
 template <class X> void operator,(Shown, X&& v) {
   using T = std::remove_cvref_t<X>;
   if constexpr (std::is_same_v<T, std::ostream>) return;                         // std::cout << x
-  else if constexpr (Range<const T> && !Map<T>) {
+  else if constexpr (Range<const T> && !Map<T> && !__jup::Dumps<T>) {
     if constexpr (Struct<typename element<T>::type>) rows(v);
+    else if constexpr (__jup::Dumps<typename element<T>::type>) { std::string out; json(out, v), jup::display("text/plain;result", out); }
     else __jup::show(v);
   }
   else __jup::show(v);
