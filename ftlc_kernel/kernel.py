@@ -9,6 +9,7 @@ from . import explore, replay
 from .plot import Family, Plot, Slider, Stat
 from .scene import Animation, Surface
 
+REPLY = "application/vnd.ftlc.reply+json"
 RED, BOLD, DIM, OFF = "\x1b[31m", "\x1b[1m", "\x1b[2m", "\x1b[0m"
 
 
@@ -54,6 +55,7 @@ class FtlcKernel(Kernel):
             return dict(error, status="error", execution_count=self.execution_count)
         s = self.session_cpp
         ok = dict(status="ok", execution_count=self.execution_count, payload=[], user_expressions={})
+        if code.startswith("%ftlc {"): return await self._from_extension(code, allow_stdin)
         if not code.strip(): return ok
         if code.lstrip().startswith("%") and not code.lstrip().startswith("%%") and not take(code)[1]: return self._magic(code.strip(), ok)
 
@@ -113,6 +115,20 @@ class FtlcKernel(Kernel):
         # The whole result travels with the error, so an agent on the Jupyter protocol needs no text parsing.
         if not silent: self.send_response(self.iopub_socket, "error", dict(err, ftlc=info))
         return dict(err, status="error", execution_count=self.execution_count, ftlc=info)
+
+    async def _from_extension(self, code, allow_stdin):
+        """VS Code lets an extension run code, but not add metadata or see the reply. So the first line has the metadata, and the reply comes as an output."""
+        first, _, code = code.partition("\n")
+        want = json.loads(first.removeprefix("%ftlc "))
+        self.execution_count -= 1                         # the cells of the notebook count, not the tries while something is dragged
+        if "complete" in want: reply = self.do_complete(code, want["complete"])
+        elif "inputs" in want:                            # where the sliders of a cell stand, for its next run
+            at = self.session_cpp.inputs.setdefault(str(want["cell_id"]), {})
+            at.update((str(k), float(v)) for k, v in want["inputs"].items())
+            reply = dict(status="ok")
+        else: reply = await self.do_execute(code, False, False, None, False, cell_meta=want, cell_id=want.get("cell_id"))
+        self.send_response(self.iopub_socket, "display_data", dict(data={REPLY: reply}, metadata={}))
+        return dict(status="ok", execution_count=self.execution_count, payload=[], user_expressions={})
 
     def _ask(self) -> str | None:
         """A line for std::cin, typed below the cell. None if the cell was stopped meanwhile."""

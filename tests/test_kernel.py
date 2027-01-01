@@ -84,6 +84,28 @@ def test_input(kc):
     assert r["status"] == "ok" and "no more input" in "".join(c["text"] for k, c in m if k == "stream")
 
 
+def test_requests_of_an_extension(kc):
+    """VS Code lets an extension run code, but not add metadata, so a first line has it."""
+    def ask(want, code=""):
+        r, m = run(kc, f"%ftlc {json.dumps(want)}\n{code}")
+        assert r["status"] == "ok"
+        replies = [c["data"]["application/vnd.ftlc.reply+json"] for k, c in m if k == "display_data" and "application/vnd.ftlc.reply+json" in c["data"]]
+        return replies[0], dict(m), r["execution_count"]
+    run(kc, "std::vector<int> ext{1}; int far = 1;")
+    before = run(kc, "far")[0]["execution_count"]
+    got = ask({"complete": 9}, "/*é*/ext.pus")[0]
+    assert ask({"complete": 12}, "/*é*/ext.pus")[0]["matches"] == ["push_back"] and got["status"] == "ok"
+    reply, m, _ = ask({"ftlc_trial": True, "cell_id": "x"}, "far = 5; far")
+    assert m["execute_result"]["data"]["text/plain"] == "5" and reply["ftlc"]["timing_ms"]["total"] > 0
+    assert ask({"ftlc_trial": True}, "nope")[0]["status"] == "error"
+    cell = 'auto n = slider("N", 0, 10); n * 2'
+    assert ask({"ftlc_trial": True, "cell_id": "y", "ftlc_inputs": {"N": 4}}, cell)[1]["execute_result"]["data"]["text/plain"] == "8"
+    ask({"inputs": {"N": 3}, "cell_id": "y"})
+    assert ask({"ftlc_trial": True, "cell_id": "y"}, cell)[1]["execute_result"]["data"]["text/plain"] == "6"
+    last = run(kc, "far")
+    assert dict(last[1])["execute_result"]["data"]["text/plain"] == "1" and last[0]["execution_count"] == before + 1       # tries do not count
+
+
 def test_use(kc, tmp_path):
     (tmp_path / "a.cpp").write_text("int from_file() { return 9; }\n")
     r, m = run(kc, f"%use {tmp_path}/a.cpp\nint from_file(); from_file()")

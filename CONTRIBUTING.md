@@ -49,6 +49,10 @@ If you want to try one, open an issue first. It is a good place to ask, and to s
 Change it in `pyproject.toml`, `ftlc_kernel/__init__.py` and `ftlc_kernel/labextension/package.json`, and name it in the [changelog](CHANGELOG.md). Then publish a release
 on GitHub with the tag `v` and the version; the rest happens by itself.
 
+## The VS Code extension
+
+It is in `vscode/` and shares `views.js`, which draws the outputs, with JupyterLab. There is no build: `python tools/vsix.py ftlc-kernel.vsix` packs it.
+
 ## The demo in the README
 
 `python tools/demo.py out`, `python tools/music.py out`, then `swift tools/encode.swift out docs/media/demo.mp4` and `python tools/gif.py out docs/media/demo.gif 3.3 45.6 960 12`. It needs macOS, Chrome and numpy.

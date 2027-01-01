@@ -167,8 +167,14 @@ This is also the way to libraries that FTLC cannot link: `%%clang++ -framework A
 
 What runs in a cell works: plots, tables, `std::cin` (a box at the top), `%use`, SQL, and going on after a crash or an interrupt.
 
-Not there yet is what our extension adds to JupyterLab: dragging numbers, sliders, Live and Replay. Surfaces and animations show as still pictures. VS Code
-also suggests only words of the notebook after `.`, not members, as it does not ask the kernel.
+**With our extension** you can also turn surfaces, play animations, move sliders, and drag numbers. It is not in the Marketplace yet: make it with
+`python tools/vsix.py ftlc-kernel.vsix` in the repository, and install the file with **Extensions > ... > Install from VSIX**.
+
+- The numbers of a cell stand below its first plot. Drag one sideways, or use the arrow keys, and the code and the plot follow. Escape puts it back.
+- After `.` and `->`, members are suggested.
+- At the first use, VS Code asks whether the extension may run code in the kernel. Without that, pictures still work.
+
+Not there yet: Live, Replay, whole ranges of values, and dragging the number of a `stat`.
 
 ## Commands
 

@@ -10,43 +10,21 @@
 //
 // This file is a JupyterLab extension as it is, without a build: JupyterLab calls init() with the packages it shares, then get().
 (() => {
-  let shared;
+  let shared, numbersIn;
   const HERE = document.currentScript.src.replace(/[^/]*$/, "");
   const load = async name => {
     const found = Object.values(shared[name]);
     return (await (found.find(v => v.loaded) ?? found[0]).get())();
   };
 
-  const NUMBER = /(?<![\w.'])(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?([a-zA-Z]*)(?![\w.'])/g;
-  const PIXELS = 4;                      // per step; a step is 1 in the last digit, or 10 with Shift
-
   // The number at a position of the document: where it is, and its text after any number of steps.
   function numberAt(state, tree, pos) {
     const line = state.doc.lineAt(pos);
     if (/^\s*%/.test(line.text)) return null;             // the version in `%use fmt@12.2.1`
-    for (const m of line.text.matchAll(NUMBER)) {
-      const [all, digits, exponent = "", suffix] = m;
-      let from = line.from + m.index;
-      const to = from + all.length;
-      if (pos < from || pos > to) continue;
-      if (/^0\d/.test(digits) || !/^([fFlLzZ]|[uU]|[uU](l|L|ll|LL|z|Z)|(l|L|ll|LL|z|Z)[uU]|LL|ll)?$/.test(suffix)) return null;
-      for (let n = tree.resolveInner(from, 1); n; n = n.parent) if (/string|comment|char|include|preproc/i.test(n.name)) return null;
-      const before = line.text.slice(0, m.index);
-      const minus = /(^|[(\[{,=*\/%+\-<>!&|?:;]|\breturn)\s*-$/.test(before);
-      const places = (digits.split(".")[1] ?? "").length;
-      const start = Number(digits.replace(".", "")) * (minus ? -1 : 1);
-      if (!Number.isSafeInteger(start * 10)) return null;
-      if (minus) from -= 1;
-      const glue = !minus && before.endsWith("-") ? " " : "";       // never turn x-1 into x--1
-      const text = steps => {
-        let v = start + steps;
-        if (/u/i.test(suffix)) v = Math.max(0, v);
-        if (v === start) return state.sliceDoc(from, to);
-        let s = String(Math.abs(v)).padStart(places + 1, "0");
-        if (digits.includes(".")) s = s.slice(0, s.length - places) + "." + s.slice(s.length - places);
-        return (v < 0 ? glue + "-" : "") + s + exponent + suffix;
-      };
-      return { from, to, text };
+    for (const { at, from, to, text } of numbersIn(line.text)) {
+      if (pos < line.from + at || pos > line.from + to) continue;
+      for (let n = tree.resolveInner(line.from + at, 1); n; n = n.parent) if (/string|comment|char|include|preproc/i.test(n.name)) return null;
+      return { from: line.from + from, to: line.from + to, text };
     }
     return null;
   }
@@ -56,7 +34,8 @@
 
   async function activate(app, tracker, rendermime) {
     const [{ CodeCell }, { EditorView }, { syntaxTree }, { Widget }] = await Promise.all(["@jupyterlab/cells", "@codemirror/view", "@codemirror/language", "@lumino/widgets"].map(load));
-    const { el, travelled, STYLE, views } = await import(HERE + "views.js");
+    const { el, travelled, STYLE, views, PIXELS, ...rest } = await import(HERE + "views.js");
+    numbersIn = rest.numbersIn;
     const ours = new WeakMap();          // kernel connection -> is it ftlc-kernel?
     const mark = document.createElement("div"), label = document.createElement("div");
     mark.className = "ftlc-number", label.className = "ftlc-status";

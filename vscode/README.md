@@ -1,0 +1,29 @@
+# C++ notebooks (FTLC)
+
+C++ notebooks that answer in milliseconds. This extension adds to [ftlc-kernel](https://github.com/durjay/ftlc-kernel), a Jupyter kernel for C++23:
+
+- **Drag a number**, and the code and the plot follow. Each step is a freshly compiled C++ program.
+- **Surfaces** to turn and **animations** that play
+- **Sliders** from `slider("Each month", 0, 2000)`
+- **Members** after `.` and `->`, of the values that are live in the notebook
+
+## Start
+
+You need an Apple silicon Mac or Linux, Python 3.12 or later, and a C compiler (`cc`).
+
+```sh
+curl -fsSL https://ftlc.sh | bash            # the FTLC compiler
+pip install "ftlc-kernel[languages]"
+ftlc-kernel install
+```
+
+Open a notebook, choose the kernel **C++23 (FTLC)**, and run:
+
+```cpp
+double omega = 3.0;
+plot([&](double x) { return sin(omega * x) * exp(-x / 4); }, 0, 10)
+```
+
+Click **Drag its numbers** below the plot. VS Code asks once whether this extension may run code in the kernel, which is how the plot follows.
+
+[Guide](https://github.com/durjay/ftlc-kernel/blob/main/docs/guide.md) · [Problems and ideas](https://github.com/durjay/ftlc-kernel/issues)

@@ -3,13 +3,58 @@
 //   Widget     a class with node, addClass, removeClass and toggleClass, which calls onAfterAttach and onBeforeDetach
 //   dark()     is the notebook dark?
 //   cell(node) the element of the cell an output is in, or null
-//   slide(slider, keep), pick(node, text), aim(stat, event), aiming(stat)    a slider moved; a value was chosen; the number of a stat is pulled
+//   slide(slider, keep), pick(node, text), aim(stat, event), aiming(stat)    a slider moved; a value was chosen; the number of a stat is pulled (without aim it cannot be)
 // Colors and fonts are the --jp- variables of JupyterLab.
 export const SLIDER = "application/vnd.ftlc.slider+json", PLOT = "application/vnd.ftlc.plot+json",
       STAT = "application/vnd.ftlc.stat+json", FAMILY = "application/vnd.ftlc.family+json",
       SURFACE = "application/vnd.ftlc.surface+json", ANIMATION = "application/vnd.ftlc.animation+json";
 export const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 export const travelled = x => x.style.setProperty("--at", `${(x.value - x.min) / (x.max - x.min || 1) * 100}%`);
+
+// ---- numbers in code that can be dragged
+const NUMBER = /(?<![\w.'])(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?([a-zA-Z]*)(?![\w.'])/g;
+export const PIXELS = 4;                 // per step; a step is 1 in the last digit, or 10 with Shift
+
+// Those of one line: where the digits start (at), where the number starts with its sign (from), where it ends, and its text after any number of steps.
+export function numbersIn(line) {
+  const out = [];
+  for (const m of line.matchAll(NUMBER)) {
+    const [all, digits, exponent = "", suffix] = m, at = m.index, to = at + all.length, before = line.slice(0, at);
+    if (/^0\d/.test(digits) || !/^([fFlLzZ]|[uU]|[uU](l|L|ll|LL|z|Z)|(l|L|ll|LL|z|Z)[uU]|LL|ll)?$/.test(suffix)) continue;
+    const minus = /(^|[(\[{,=*\/%+\-<>!&|?:;]|\breturn)\s*-$/.test(before), from = at - minus;
+    const places = (digits.split(".")[1] ?? "").length, start = Number(digits.replace(".", "")) * (minus ? -1 : 1);
+    if (!Number.isSafeInteger(start * 10)) continue;
+    const glue = !minus && before.endsWith("-") ? " " : "";       // never turn x-1 into x--1
+    const text = steps => {
+      let v = start + steps;
+      if (/u/i.test(suffix)) v = Math.max(0, v);
+      if (v === start) return line.slice(from, to);
+      let s = String(Math.abs(v)).padStart(places + 1, "0");
+      if (digits.includes(".")) s = s.slice(0, s.length - places) + "." + s.slice(s.length - places);
+      return (v < 0 ? glue + "-" : "") + s + exponent + suffix;
+    };
+    out.push({ at, from, to, text });
+  }
+  return out;
+}
+
+// Those of a whole cell worth a handle of their own: the ones that start a variable, or else the first few in a calculation, as in `x * 3.0`.
+export function handles(code, most = 6) {
+  if (/\bslider\s*\(/.test(code)) return [];                       // has something better to drag
+  const blank = s => s.replace(/[^\n]/g, " ");
+  const bare = code.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|R"\([\s\S]*?\)"|"(?:\\.|[^"\\\n])*"|^[ \t]*[#%].*$/gm, blank), named = [], others = [];
+  let start = 0;
+  for (const line of bare.split("\n")) {
+    for (const n of numbersIn(line)) {
+      const before = line.slice(0, n.from), name = /([A-Za-z_]\w*)\s*(?:=|\{)\s*$/.exec(before)?.[1], loop = /\bfor\s*\([^;]*$/.test(before);
+      if (loop) continue;
+      const label = name ?? /[A-Za-z_]\w*\s*[-+*\/(]\s*$/.exec(before)?.[0].trim();
+      if (label) (name ? named : others).push({ ...n, from: start + n.from, to: start + n.to, label });
+    }
+    start += line.length + 1;
+  }
+  return (named.length ? named : others).slice(0, most);
+}
 
 export const STYLE = `
 .ftlc-slider { display: flex; align-items: center; gap: 10px; padding: 4px 0; font: var(--jp-ui-font-size1, 13px) var(--jp-ui-font-family, sans-serif); }
@@ -23,6 +68,14 @@ export const STYLE = `
                          font-variant-numeric: tabular-nums; color: var(--jp-ui-font-color1); background: var(--jp-layout-color2); }
 .ftlc-plot svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
 .ftlc-pick, .ftlc-pick * { cursor: pointer; }
+.ftlc-handles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 6px; font: var(--jp-ui-font-size1, 13px) var(--jp-ui-font-family, sans-serif); color: var(--jp-ui-font-color2); }
+.ftlc-handle { display: inline-flex; gap: 7px; padding: 2px 11px; border-radius: 999px; cursor: ew-resize; user-select: none; touch-action: none; outline: none; white-space: pre;
+               font: var(--jp-code-font-size, 13px) var(--jp-code-font-family, monospace); background: color-mix(in srgb, var(--jp-ui-font-color1) 8%, transparent); transition: background .12s, box-shadow .12s; }
+.ftlc-handle b { color: var(--jp-ui-font-color1); font-variant-numeric: tabular-nums; font-weight: 600; }
+button.ftlc-handle { border: 0; color: inherit; cursor: pointer; font-family: inherit; }
+.ftlc-handle:hover, .ftlc-handle:focus-visible { background: color-mix(in srgb, #f57c00 22%, transparent); }
+.ftlc-handle.ftlc-drag { background: color-mix(in srgb, #f57c00 38%, transparent); box-shadow: 0 0 0 2px #f57c0066; }
+.ftlc-handles output { margin-left: 4px; font-variant-numeric: tabular-nums; }
 .ftlc-stat .ftlc-number-text { font-size: 28px; font-weight: 600; line-height: 1.3; width: max-content; user-select: none; }
 .ftlc-stat .ftlc-label { opacity: .7; }
 .ftlc-stat[data-number] .ftlc-number-text { cursor: ew-resize; }
@@ -506,7 +559,7 @@ export function views(host) {
     }
     async renderModel(model) {
       this.data = model.data[STAT];
-      this.number = SHOWN.exec(this.data.value);
+      this.number = host.aim && SHOWN.exec(this.data.value);
       this.node.toggleAttribute("data-number", !!this.number);
       this.label.textContent = this.data.label;
       if (!host.aiming(this)) this.value.textContent = this.data.value;

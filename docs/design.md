@@ -106,6 +106,17 @@ FTLC first compiles the cell as written. If it does not know a name, and the nam
 `using std::name;` and compiles again, about 8 ms once per name and session. A cell that compiles by itself never changes its meaning. If a later
 cell defines the name itself, as in `int max = 3;`, older cells go on meaning the one of `std`.
 
+## VS Code
+
+The extension in `vscode/` has two parts. `renderer.js` runs beside the outputs and draws them with the `views.js` of JupyterLab. `extension.js` changes the
+code and talks to the kernel; the two send each other messages.
+
+- Microsoft's Jupyter extension lets another one run code in an open kernel, but not add metadata or see the reply. So the code starts with a line `%ftlc {...}`,
+  and the reply comes as an output of the type `application/vnd.ftlc.reply+json`. Such runs do not count as executions of a cell.
+- No extension hears the mouse in the code of a cell. So the numbers to drag stand below the plot.
+- While something is dragged, only the picture on the screen changes. The notebook gets its output from the real run at the end.
+- The kernel's language has to stay `c++`: VS Code runs the cells of a notebook only with a kernel of the language it was saved with.
+
 ## Libraries and input
 
 FTLC links only what it compiles, so `%use` ([libraries.py](../ftlc_kernel/libraries.py)) adds folders to search and source files to each compile. That is

@@ -1,0 +1,27 @@
+{
+  "name": "ftlc-kernel",
+  "displayName": "C++ notebooks (FTLC)",
+  "description": "For ftlc-kernel: surfaces to turn, animations that play, numbers to drag and completion in C++ notebooks",
+  "version": "0.3.0",
+  "publisher": "durjay",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/durjay/ftlc-kernel" },
+  "categories": ["Notebooks", "Programming Languages", "Visualization"],
+  "keywords": ["c++", "cpp", "jupyter", "notebook", "ftlc"],
+  "engines": { "vscode": "^1.105.0" },
+  "extensionDependencies": ["ms-toolsai.jupyter"],
+  "extensionKind": ["workspace"],
+  "activationEvents": ["onNotebook:jupyter-notebook"],
+  "main": "./extension.js",
+  "contributes": {
+    "notebookRenderer": [
+      {
+        "id": "ftlc-kernel",
+        "displayName": "ftlc-kernel",
+        "entrypoint": "./renderer.js",
+        "requiresMessaging": "optional",
+        "mimeTypes": ["application/vnd.ftlc.plot+json", "application/vnd.ftlc.surface+json", "application/vnd.ftlc.animation+json", "application/vnd.ftlc.slider+json", "application/vnd.ftlc.stat+json", "application/vnd.ftlc.family+json"]
+      }
+    ]
+  }
+}
