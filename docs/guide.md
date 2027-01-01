@@ -171,8 +171,9 @@ What runs in a cell works: plots, tables, `std::cin` (a box at the top), `%use`,
 Download [ftlc-kernel.vsix](https://github.com/durjay/ftlc-kernel/releases/latest/download/ftlc-kernel.vsix) and install it with **Extensions > ... > Install from VSIX**. It is not in the Marketplace yet.
 
 - The numbers of a cell stand below its first plot. Drag one sideways, or use the arrow keys, and the code and the plot follow. Escape puts it back.
-- **Replay**, the clock above a cell, goes through its steps in the bottom panel, with the values beside the code. It works [as in JupyterLab](#replay).
+- **Replay**, at the bottom right of a cell, goes through its steps in the bottom panel, with the values beside the code. It works [as in JupyterLab](#replay).
 - After `.` and `->`, members are suggested.
+- A new notebook begins with a Python cell, which a C++ kernel never runs. Choosing **C++23 (FTLC)** makes it C++.
 - At the first use, VS Code asks whether the extension may run code in the kernel. Without that, pictures still work.
 
 Not there yet: Live, whole ranges of values, and dragging the number of a `stat`.

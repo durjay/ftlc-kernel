@@ -127,13 +127,48 @@ async function hear({ editor, message: m }) {
   }
 }
 
+// ---- a new notebook
+// VS Code gives it a Python cell before anyone can choose a kernel, and a Python cell never runs in ours: nothing happens, without a word.
+// So cells that have not run become C++ when our kernel is chosen, and Python again if another one is chosen instead.
+const seen = new WeakMap();               // notebook -> the cells made C++, while our kernel is chosen
+async function speak(cell, language) {
+  try { return void await vscode.languages.setTextDocumentLanguage(cell.document, language); } catch { /* an id that no extension has registered */ }
+  const data = new vscode.NotebookCellData(cell.kind, cell.document.getText(), language), edit = new vscode.WorkspaceEdit();
+  data.metadata = cell.metadata;
+  edit.set(cell.notebook.uri, [vscode.NotebookEdit.replaceCells(new vscode.NotebookRange(cell.index, cell.index + 1), [data])]);
+  await vscode.workspace.applyEdit(edit);
+}
+async function greet(notebook) {
+  const mine = ours(notebook), before = seen.get(notebook);
+  if (mine === !!before) return;
+  if (mine) seen.set(notebook, []); else seen.delete(notebook);
+  const fresh = c => c.kind === vscode.NotebookCellKind.Code && !c.outputs.length && !c.executionSummary?.executionOrder;
+  const wrong = notebook.getCells().filter(c => fresh(c) && (mine ? c.document.languageId === "python" : before.includes(c.index) && c.document.languageId === "c++"));
+  const places = wrong.map(c => c.index);                                                           // a replaced cell has none
+  if (mine) seen.set(notebook, places);
+  for (const k of places) await speak(notebook.cellAt(k), mine ? "c++" : "python");
+  changed.fire();
+  // A replaced cell would not take the first click. The cursor goes into it, ready to write.
+  const editor = vscode.window.activeNotebookEditor;
+  if (mine && editor?.notebook === notebook && places.includes(editor.selection.start)) await vscode.commands.executeCommand("notebook.cell.edit");
+}
+
+const changed = new vscode.EventEmitter();
+// A word that is always there: the icons above a cell have none, and show up only under the mouse.
+const button = { onDidChangeCellStatusBarItems: changed.event, provideCellStatusBarItems(cell) {
+  if (!ours(cell.notebook) || cell.kind !== vscode.NotebookCellKind.Code || cell.document.languageId === "python" || !cell.document.getText().trim()) return [];
+  const item = new vscode.NotebookCellStatusBarItem("$(history) Replay", vscode.NotebookCellStatusBarAlignment.Right);
+  return Object.assign(item, { tooltip: "Go through the steps of this cell, with the values beside the code", command: { title: "Replay", command: "ftlc.replay", arguments: [cell] } });
+} };
+
 exports.activate = context => {
   state = context.globalState;
   const cells = [{ notebookType: "jupyter-notebook", language: "cpp" }, { notebookType: "jupyter-notebook", language: "c++" }];
   messages = vscode.notebooks.createRendererMessaging("ftlc-kernel");
   const mark = () => vscode.commands.executeCommand("setContext", "ftlc.ours", ours(vscode.window.activeNotebookEditor?.notebook));
-  mark(), replay(context, request, ours);
+  mark(), replay(context, request, ours), vscode.workspace.notebookDocuments.forEach(greet);
   context.subscriptions.push(vscode.languages.registerCompletionItemProvider(cells, { provideCompletionItems: complete }, ".", ">"),
-    vscode.window.onDidChangeActiveNotebookEditor(mark), vscode.workspace.onDidChangeNotebookDocument(mark),
+    vscode.window.onDidChangeActiveNotebookEditor(mark), vscode.workspace.onDidChangeNotebookDocument(e => { mark(), greet(e.notebook); }),
+    vscode.workspace.onDidOpenNotebookDocument(greet), vscode.notebooks.registerNotebookCellStatusBarItemProvider("jupyter-notebook", button), changed,
     messages.onDidReceiveMessage(e => hear(e).catch(x => console.warn("ftlc-kernel:", x))));
 };

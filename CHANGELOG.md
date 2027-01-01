@@ -2,6 +2,11 @@
 
 Changes that users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com), the versions [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+- Fixed in VS Code: the first cell of a new notebook stayed a Python cell, and running it did nothing. It becomes C++ when the kernel is chosen
+- In VS Code, Replay has a button with its name in each cell
+
 ## 0.4.0 (2026-12-31)
 
 - **An extension for VS Code:** surfaces to turn, animations that play, sliders, numbers to drag, Replay, and members after `.`. [How to use it](docs/guide.md#vs-code)
