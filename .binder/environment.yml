@@ -1,0 +1,7 @@
+# The notebook in the browser, without installing: https://mybinder.org
+channels: [conda-forge]
+dependencies:
+  - python=3.12
+  - jupyterlab=4
+  - pip
+  - pip: ["ftlc-kernel[languages]>=0.6"]
