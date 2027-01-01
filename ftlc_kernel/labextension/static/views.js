@@ -56,6 +56,18 @@ export function handles(code, most = 6) {
   return (named.length ? named : others).slice(0, most);
 }
 
+// The number of a stat() under the mouse, pulled from where it was taken. 200 pixels double it.
+export function pull(stat, x0) {
+  const text = stat.number[0], start = Number(text.replaceAll(",", "")), digits = (text.split(".")[1] ?? "").length;
+  const say = v => v.toLocaleString("en-US", { useGrouping: text.includes(",") || !/\d{4}/.test(text), minimumFractionDigits: digits, maximumFractionDigits: digits });
+  const value = stat.data.value, which = [...stat.cell().querySelectorAll(".ftlc-stat[data-number]")].indexOf(stat.node);
+  return { which, moved: false, target: start, to(x) {
+    this.target = start + (x - x0) / 200 * (Math.abs(start) || 1), this.moved ||= Math.abs(x - x0) > 2;
+    if (this.moved) stat.value.textContent = value.replace(text, say(this.target));
+    return this.moved;
+  } };
+}
+
 export const STYLE = `
 .ftlc-slider { display: flex; align-items: center; gap: 10px; padding: 4px 0; font: var(--jp-ui-font-size1, 13px) var(--jp-ui-font-family, sans-serif); }
 .ftlc-slider input { width: 320px; }
@@ -90,6 +102,13 @@ export const STYLE = `
 button.ftlc-handle { border: 0; color: inherit; cursor: pointer; font-family: inherit; }
 .ftlc-handle:hover, .ftlc-handle:focus-visible { background: color-mix(in srgb, #f57c00 22%, transparent); }
 .ftlc-handle.ftlc-drag { background: color-mix(in srgb, #f57c00 38%, transparent); box-shadow: 0 0 0 2px #f57c0066; }
+.ftlc-grip { display: inline-flex; gap: 1px; }
+.ftlc-grip .ftlc-handle:first-child { border-radius: 999px 0 0 999px; padding-right: 9px; }
+.ftlc-grip .ftlc-fan { border-radius: 0 999px 999px 0; padding: 0 9px 0 7px; align-items: center; }
+.ftlc-fan svg { width: 15px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; opacity: .75; }
+.ftlc-handles input { width: 76px; font: inherit; font-variant-numeric: tabular-nums; color: var(--jp-ui-font-color1); background: var(--jp-input-background, transparent); border: 1px solid var(--jp-border-color1); border-radius: 4px; padding: 2px 6px; }
+.ftlc-handles input:focus { outline: 1px solid #f57c00; border-color: #f57c00; }
+.ftlc-handles > b { color: var(--jp-ui-font-color1); font: 600 var(--jp-code-font-size, 13px) var(--jp-code-font-family, monospace); }
 .ftlc-handles output { margin-left: 4px; font-variant-numeric: tabular-nums; }
 .ftlc-stat .ftlc-number-text { font-size: 28px; font-weight: 600; line-height: 1.3; width: max-content; user-select: none; }
 .ftlc-stat .ftlc-label { opacity: .7; }
@@ -713,6 +732,7 @@ export function views(host) {
       this.node.append(this.label, this.value);
       this.value.onmousedown = e => { if (e.button === 0 && !e.ctrlKey && this.number) e.preventDefault(), e.stopPropagation(), host.aim(this, e); };
     }
+    cell() { return host.cell(this.node); }
     async renderModel(model) {
       this.data = model.data[STAT];
       this.number = host.aim && SHOWN.exec(this.data.value);

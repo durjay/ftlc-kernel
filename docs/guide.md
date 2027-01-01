@@ -76,7 +76,7 @@ doctest::Context().run()
 
 ## Dragging, ranges and sliders
 
-These work in JupyterLab.
+These work in JupyterLab. VS Code has them [in its own way](#vs-code).
 
 - **Drag a number** in a cell that shows a plot, and the plot follows. With Alt, this works in every cell. Escape undoes it.
 - **Right-click a number** in a cell that shows something to run the cell for a whole range of values. Click a curve to take its value.
@@ -167,18 +167,19 @@ This is also the way to libraries that FTLC cannot link: `%%clang++ -framework A
 
 What runs in a cell works: plots, tables, `std::cin` (a box at the top), `%use`, SQL, and going on after a crash or an interrupt.
 
-The extension needs ftlc-kernel 0.4.0 or later (`pip install -U ftlc-kernel`). With it, you can also turn surfaces, play animations, move sliders, drag numbers, and replay a cell.
+The extension needs ftlc-kernel 0.4.0 or later, and 0.5.0 for Live and ranges (`pip install -U ftlc-kernel`). With it, you can also turn surfaces, play animations, move sliders, drag numbers and results, and replay a cell.
 Editors without the Marketplace can [install the file](https://github.com/durjay/ftlc-kernel/releases/latest/download/ftlc-kernel.vsix) with **Extensions > ... > Install from VSIX**.
 
 ![Replay in VS Code: at step 155 of 224, n is 9,232, the peak of the curve above](media/vscode.png)
 
 - The numbers of a cell stand below its first plot. Drag one sideways, or use the arrow keys, and the code and the plot follow. Escape puts it back.
+- **The fan beside a number** runs the cell for a whole range of its values. Click a curve to take its value. Escape puts everything back.
+- **Drag a `stat`** to the value you want, and the number in the code that gives it changes.
+- **Live**, in the toolbar of the notebook, works [as in JupyterLab](#live). It begins after the first run of a cell, which starts the kernel. What it did, or why a cell does not compile yet, stands below the cell.
 - **Replay**, at the bottom right of a cell, goes through its steps in the bottom panel, with the values beside the code. It works [as in JupyterLab](#replay).
 - After `.` and `->`, members are suggested.
 - A new notebook begins with a Python cell, which a C++ kernel never runs. Choosing **C++23 (FTLC)** makes it C++.
 - At the first use, VS Code asks whether the extension may run code in the kernel. Without that, pictures still work.
-
-Not there yet: Live, whole ranges of values, and dragging the number of a `stat`.
 
 ## Commands
 

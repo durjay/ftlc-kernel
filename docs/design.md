@@ -115,6 +115,10 @@ The extension in `vscode/` shares `views.js` with JupyterLab: `renderer.js` draw
   and the reply comes as an output of the type `application/vnd.ftlc.reply+json`. Such runs do not count as executions of a cell.
 - No extension hears the mouse in the code of a cell. So the numbers to drag stand below the plot.
 - While something is dragged, only the picture on the screen changes. The notebook gets its output from the real run at the end.
+- **Live.** No extension can put outputs into a cell. So the kernel runs the cell once and keeps its outputs, and VS Code's own run of the cell then
+  shows them without running it again. After a run of the user it asks the kernel which cells fell behind, as it sees no replies.
+- **Names of outputs.** When a cell runs again quickly, VS Code puts the new output in the place of the old one, which changes its id for extensions but not for what draws it.
+  So the kernel names each output in `transient`, a field of Jupyter's protocol that is not meant to be saved.
 - The kernel's language has to stay `c++`: VS Code runs the cells of a notebook only with a kernel of the language it was saved with.
 
 ## Libraries and input

@@ -34,7 +34,7 @@
 
   async function activate(app, tracker, rendermime) {
     const [{ CodeCell }, { EditorView }, { syntaxTree }, { Widget }] = await Promise.all(["@jupyterlab/cells", "@codemirror/view", "@codemirror/language", "@lumino/widgets"].map(load));
-    const { el, STYLE, views, Steps, PIXELS, ...rest } = await import(HERE + "views.js");
+    const { el, STYLE, views, Steps, PIXELS, pull, ...rest } = await import(HERE + "views.js");
     numbersIn = rest.numbersIn;
     const ours = new WeakMap();          // kernel connection -> is it ftlc-kernel?
     const mark = document.createElement("div"), label = document.createElement("div");
@@ -313,19 +313,13 @@
     function startAim(stat, e) {
       const panel = tracker.find(p => p.node.contains(stat.node)), cell = panel?.content.widgets.find(c => c.node.contains(stat.node));
       if (!cell || aim || range || !isOurs(panel.sessionContext.session?.kernel)) return;
-      const text = stat.number[0], start = Number(text.replaceAll(",", "")), digits = (text.split(".")[1] ?? "").length;
-      aim = { stat, panel, cell, x: e.clientX, start, source: cell.model.sharedModel.getSource(), outputs: cell.model.outputs.toJSON(), target: start, dirty: false, found: null,
-              which: [...cell.node.querySelectorAll(".ftlc-stat[data-number]")].indexOf(stat.node), scale: Math.abs(start) || 1, value: stat.data.value, text,
-              say: v => v.toLocaleString("en-US", { useGrouping: text.includes(",") || !/\d{4}/.test(text), minimumFractionDigits: digits, maximumFractionDigits: digits }) };
+      aim = Object.assign(pull(stat, e.clientX), { stat, panel, cell, source: cell.model.sharedModel.getSource(), outputs: cell.model.outputs.toJSON(), dirty: false, found: null });
       stat.addClass("ftlc-aim");
     }
 
     function moveAim(e) {
       const a = aim;
-      a.target = a.start + (e.clientX - a.x) / 200 * a.scale;                                      // 200 pixels double it
-      a.moved ||= Math.abs(e.clientX - a.x) > 2;
-      if (!a.moved) return;
-      a.stat.value.textContent = a.value.replace(a.text, a.say(a.target));
+      if (!a.to(e.clientX)) return;
       a.dirty = true;
       pumpAim(a);
     }

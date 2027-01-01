@@ -106,6 +106,55 @@ def test_requests_of_an_extension(kc):
     assert dict(last[1])["execute_result"]["data"]["text/plain"] == "1" and last[0]["execution_count"] == before + 1       # tries do not count
 
 
+def test_live_runs_of_an_extension(kc):
+    """It cannot put outputs into a cell. So a live run is kept, and the next run of the cell shows it without running."""
+    def ask(want, code=""):
+        m = run(kc, f"%ftlc {json.dumps(want)}\n{code}")[1]
+        return [c["data"] for k, c in m if k == "display_data"]
+    def cell(id, code):
+        msg = kc.session.msg("execute_request", dict(code=code, silent=False, store_history=True, user_expressions={}, allow_stdin=False, stop_on_error=True), metadata=dict(cellId=id))
+        kc.shell_channel.send(msg)
+        reply, out = kc._recv_reply(msg["header"]["msg_id"], timeout=30)["content"], []
+        while (m := kc.get_iopub_msg(timeout=10))["content"].get("execution_state") != "idle" or m["parent_header"]["msg_id"] != msg["header"]["msg_id"]:
+            if m["msg_type"] in ("stream", "display_data", "execute_result", "error"): out.append((m["msg_type"], m["content"]))
+        return reply, out
+    reply_of = lambda got: got[-1]["application/vnd.ftlc.reply+json"]
+    live = dict(ftlc_auto=True, ftlc_limit=5)
+    cell("L1", "int la = 1; int runs_of_lb = 0;"), cell("L2", "int lb = la * 2; lb")
+    ask({"behind": True})
+    got = ask(dict(live, cell_id="L1"), 'int la = 7; cout << "said"; la')
+    assert len(got) == 1 and reply_of(got)["status"] == "ok" and reply_of(got)["ftlc"]["stale"] == ["L2"]      # no output yet, only the reply
+    ask({"show": True})
+    reply, out = cell("L1", "half typed (")
+    assert reply["status"] == "ok" and [k for k, _ in out] == ["stream", "execute_result"] and out[1][1]["data"]["text/plain"] == "7"
+    assert out[1][1]["execution_count"] == reply["execution_count"]
+    assert cell("L2", "int lb = la * 2; lb")[1][0][1]["data"]["text/plain"] == "14"                          # only once, and only that cell
+    assert cell("L1", "int la = 5; la")[1][0][1]["data"]["text/plain"] == "5"
+    assert reply_of(ask({"behind": True}))["behind"] == ["L2"] and reply_of(ask({"behind": True}))["behind"] == []
+    cell("L1", "int la = 6;"), cell("L2", "int lb = la * 2; lb")                                             # has caught up by itself
+    assert reply_of(ask({"behind": True}))["behind"] == []
+    here = "vscode-notebook-cell:/a.ipynb#1"                                                                 # names only for VS Code, and a new one for each output
+    names = [cell(id, 'stat("a", 1)')[1][0][1].get("transient", {}).get("ftlc") for id in (here, here, "L4")]
+    assert names[0] and names[1] and names[0] != names[1] and names[2] is None
+    bad = reply_of(ask(dict(live, cell_id="L2"), "int lb = nope;"))
+    assert bad["status"] == "error" and bad["ftlc"]["status"] == "compile_error"
+    ask({"show": True})
+    reply, out = cell("L2", "int lb = nope;")
+    assert reply["status"] == "error" and out[0][0] == "error" and f"In[{reply['execution_count']}]" in "".join(out[0][1]["traceback"])
+
+
+def test_ranges_of_an_extension(kc):
+    """The pictures so far come together in one output, as an extension is not told of clear_output."""
+    for _ in range(3):
+        m = run(kc, '%ftlc {"ftlc_sweep": {"from": 11, "to": 14}, "cell_id": "L3"}\ndouble k = 2.0; plot([&](double x) { return k * x; }, 0, 1); stat("K", k)')[1]
+        *drafts, last = [c["data"] for k, c in m if k == "display_data"]
+        reply = last["application/vnd.ftlc.reply+json"]
+        if reply.get("evalue") != "stopped after 1 s": break
+    else: pytest.skip("this machine is too slow now: one run may take a second")
+    assert reply["status"] == "ok" and reply["ftlc"]["name"] == "k"
+    assert [sorted(p)[0] for p in drafts[-1]["application/vnd.ftlc.draft+json"]["pictures"]] == ["application/vnd.ftlc.family+json", "application/vnd.ftlc.plot+json"]
+
+
 def test_use(kc, tmp_path):
     (tmp_path / "a.cpp").write_text("int from_file() { return 9; }\n")
     r, m = run(kc, f"%use {tmp_path}/a.cpp\nint from_file(); from_file()")

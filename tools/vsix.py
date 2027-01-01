@@ -4,7 +4,7 @@ from pathlib import Path
 from xml.sax.saxutils import quoteattr as q
 
 ROOT = Path(__file__).parent.parent
-FILES = {"package.json": "vscode/package.json", "extension.js": "vscode/extension.js", "renderer.js": "vscode/renderer.js", "player.js": "vscode/player.js", "replay.js": "vscode/replay.js", "colors.js": "vscode/colors.js", "replay.svg": "vscode/replay.svg", "icon.png": "vscode/icon.png", "README.md": "vscode/README.md", "LICENSE.txt": "LICENSE",
+FILES = {"package.json": "vscode/package.json", "extension.js": "vscode/extension.js", "renderer.js": "vscode/renderer.js", "player.js": "vscode/player.js", "replay.js": "vscode/replay.js", "live.js": "vscode/live.js", "colors.js": "vscode/colors.js", "replay.svg": "vscode/replay.svg", "icon.png": "vscode/icon.png", "README.md": "vscode/README.md", "LICENSE.txt": "LICENSE",
          "views.js": "ftlc_kernel/labextension/static/views.js"}
 
 

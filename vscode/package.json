@@ -63,9 +63,35 @@
         "shortTitle": "Replay",
         "category": "C++ Notebooks",
         "icon": "$(history)"
+      },
+      {
+        "command": "ftlc.live.on",
+        "title": "Live: Run Cells While They Are Written, and the Cells That Use Them",
+        "shortTitle": "Live",
+        "category": "C++ Notebooks",
+        "icon": "$(circle-large-outline)"
+      },
+      {
+        "command": "ftlc.live.off",
+        "title": "Live Is On: Stop Running Cells While They Are Written",
+        "shortTitle": "Live: on",
+        "category": "C++ Notebooks",
+        "icon": "$(record)"
       }
     ],
     "menus": {
+      "notebook/toolbar": [
+        {
+          "command": "ftlc.live.on",
+          "when": "notebookType == jupyter-notebook && ftlc.ours && !ftlc.live",
+          "group": "navigation@9"
+        },
+        {
+          "command": "ftlc.live.off",
+          "when": "notebookType == jupyter-notebook && ftlc.ours && ftlc.live",
+          "group": "navigation@9"
+        }
+      ],
       "notebook/cell/title": [
         {
           "command": "ftlc.replay",
@@ -77,6 +103,14 @@
         {
           "command": "ftlc.replay",
           "when": "ftlc.ours"
+        },
+        {
+          "command": "ftlc.live.on",
+          "when": "ftlc.ours && !ftlc.live"
+        },
+        {
+          "command": "ftlc.live.off",
+          "when": "ftlc.ours && ftlc.live"
         }
       ]
     },
