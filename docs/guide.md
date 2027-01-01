@@ -209,7 +209,7 @@ Not there yet: Live, whole ranges of values, and dragging the number of a `stat`
 - **pip cannot build `quickjs` on Linux.** There is no ready-made package of it for Arm, so pip compiles it. Install Python's headers first, with
   `sudo apt install python3-dev` on Ubuntu and Debian. Without `[languages]`, everything but the JavaScript and Lua cells works.
 - **`ftlc-kernel: command not found`.** Activate the environment you installed it in.
-- **Numbers cannot be dragged.** This works in JupyterLab only. There, the extension is new to a JupyterLab that was already open: reload the page.
+- **Numbers cannot be dragged.** In JupyterLab, the extension is new to a page that was already open: reload it. VS Code needs [our extension](#vs-code).
 - **A variable "lived only in that cell".** Its type holds code, such as a `std::function`. [Why](design.md#values-that-hold-code)
 - **A library does not compile.** Its newest release may be too new for FTLC: try an older one, as in `%use fmt@11.2.0`.
 - **A cell runs into something FTLC does not support.** Try it in `%%clang++`, and please [report it](https://github.com/durjay/ftlc-kernel/issues).

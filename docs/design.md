@@ -260,6 +260,8 @@ In both cases, using a variable whose class was redefined with another layout is
 
 ## Limits
 
+- A rollback covers memory, not files or the network.
+- Without `-fnumber-file` in FTLC, a variable that holds a `std::function`, a `shared_ptr` or an object with virtual functions lasts for one cell. The kernel says so when it happens. [Why](#values-that-hold-code)
 - Function-local `static`s, `rand()` and the format settings of `std::cout` start over in each cell, and so do variables inside libraries.
 - Replaced variables are leaked, since something may still point at them. `%reset` frees everything.
 - The loaders rely on details of the executables FTLC writes. The macOS one stops with an error on a layout it does not know.
