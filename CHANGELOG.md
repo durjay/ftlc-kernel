@@ -2,6 +2,10 @@
 
 Changes that users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com), the versions [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+- **An agent can work in your open notebook**, in JupyterLab and VS Code: `ftlc-kernel mcp --notebook`. It sees your variables and tries code without changing them, and suggests cells that you run. [How to use it](docs/guide.md#in-your-open-notebook)
+
 ## 0.5.0 (2027-01-01)
 
 - In VS Code: **Live**, whole **ranges of values** for a number, and **dragging a `stat`** to the value you want. [How to use them](docs/guide.md#vs-code)

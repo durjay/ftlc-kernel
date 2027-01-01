@@ -5,7 +5,7 @@ const { live } = require("./live.js");
 
 const REPLY = "application/vnd.ftlc.reply+json", DRAFT = "application/vnd.ftlc.draft+json";
 const text = new TextDecoder();
-let jupyter;
+let jupyter, asking = 0, asked = 0;        // requests of ours on their way; when the last one ended
 
 const ours = notebook => {
   const m = notebook?.metadata, spec = m?.metadata?.kernelspec ?? m?.kernelspec ?? m?.custom?.metadata?.kernelspec;
@@ -21,12 +21,14 @@ async function request(notebook, want, code, token, onDraft) {
   if (kernel.status !== "idle") return null;
   const outputs = [], source = token ? null : new vscode.CancellationTokenSource();
   let reply = null;
-  for await (const { items, metadata } of kernel.executeCode(`%ftlc ${JSON.stringify(want)}\n${code}`, token ?? source.token)) {
+  asking++;
+  try { for await (const { items, metadata } of kernel.executeCode(`%ftlc ${JSON.stringify(want)}\n${code}`, token ?? source.token)) {
     const r = items.find(i => i.mime === REPLY), draft = items.find(i => i.mime === DRAFT);
     if (draft) onDraft?.(JSON.parse(text.decode(draft.data)).pictures);
     else if (r) reply = JSON.parse(text.decode(r.data)); else outputs.push({ metadata, items: Object.fromEntries(items.map(i => [i.mime, text.decode(i.data)])) });
-  }
+  } } finally { asking--, asked = Date.now(); }
   if (reply && !state.get("allowed")) state.update("allowed", true), vscode.workspace.notebookDocuments.filter(ours).flatMap(n => n.getCells()).forEach(c => invite(c));
+  if (reply) listen(notebook, kernel);
   return reply && { reply, outputs };
 }
 
@@ -210,6 +212,27 @@ async function hear({ editor, message: m }) {
   }
 }
 
+// ---- an agent in the notebook (ftlc_kernel/attach.py)
+// No extension hears what others get from the kernel. But if it was busy and neither a cell nor we have asked it, an agent did, and may have
+// suggested a cell. It comes below the current one and waits for its reader.
+const heard = new WeakSet(), ranAt = new WeakMap();
+function listen(notebook, kernel) {
+  if (heard.has(kernel)) return;
+  heard.add(kernel);
+  kernel.onDidChangeStatus(status => {
+    if (status === "idle" && !asking && Date.now() - asked > 250 && Date.now() - (ranAt.get(notebook) ?? 0) > 250 && !notebook.isClosed) take(notebook).catch(e => console.warn("ftlc-kernel:", e));
+  });
+}
+async function take(notebook) {
+  const r = await ask(notebook, { take: true }, "", () => !notebook.isClosed), codes = r?.reply.cells ?? [];
+  if (!codes.length) return;
+  const editor = vscode.window.visibleNotebookEditors.find(e => e.notebook === notebook), at = Math.min(editor ? editor.selection.end : notebook.cellCount, notebook.cellCount);
+  const edit = new vscode.WorkspaceEdit();
+  edit.set(notebook.uri, [vscode.NotebookEdit.insertCells(at, codes.map(code => new vscode.NotebookCellData(vscode.NotebookCellKind.Code, code, "c++")))]);
+  await vscode.workspace.applyEdit(edit);
+  editor?.revealRange(new vscode.NotebookRange(at, at + codes.length), vscode.NotebookEditorRevealType.InCenterIfOutsideViewport);
+}
+
 // ---- a new notebook
 // VS Code gives it a Python cell before anyone can choose a kernel, and a Python cell never runs in ours: nothing happens, without a word.
 // So cells that have not run become C++ when our kernel is chosen, and Python again if another one is chosen instead.
@@ -262,6 +285,12 @@ exports.activate = context => {
       closeRange(document);
       const cell = vscode.workspace.notebookDocuments.filter(ours).flatMap(n => n.getCells()).find(c => c.document === document);
       if (cell && drawn(cell).length) refresh(cell);
+    }),
+    vscode.workspace.onDidChangeNotebookDocument(({ notebook, cellChanges }) => {
+      if (!ours(notebook) || !cellChanges.some(c => c.executionSummary)) return;
+      const first = !ranAt.has(notebook);
+      ranAt.set(notebook, Date.now());
+      if (first && state.get("allowed")) take(notebook).catch(() => {});      // and from now on it is heard
     }),
     vscode.workspace.onDidChangeNotebookDocument(({ notebook, cellChanges }) => { if (ours(notebook)) for (const c of cellChanges) if (c.outputs && drawn(c.cell).length) refresh(c.cell); }),
     messages.onDidReceiveMessage(e => hear(e).catch(x => console.warn("ftlc-kernel:", x))));

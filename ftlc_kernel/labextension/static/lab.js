@@ -177,6 +177,7 @@
       wired.add(kernel);
       kernel.anyMessage.connect((_, { msg, direction }) => {
         const s = stateOf(panel);
+        if (direction === "recv" && msg.header.msg_type === "display_data" && msg.content.data?.["application/vnd.ftlc.cell+json"]) take(panel, kernel);
         if (direction === "send" && msg.header.msg_type === "execute_request" && !Object.keys(msg.metadata ?? {}).some(k => /^ftlc_(auto|trial|sweep|seek|replay)$/.test(k))) {
           clearTimeout(s.timer), s.typed = null, s.todo.delete(msg.metadata?.cellId);
           const cell = panel.content.widgets.find(c => c.model.id === msg.metadata?.cellId);
@@ -189,6 +190,16 @@
         f.stale.forEach(id => s.todo.add(id));
         setTimeout(() => drain(panel));
       });
+    }
+
+    // An agent has suggested a cell (attach.py). It comes below the current one and waits for its reader.
+    function take(panel, kernel) {
+      const future = kernel.requestExecute({ code: '%ftlc {"take": true}\n', store_history: false, stop_on_error: false, allow_stdin: false }, true, { ftlc_trial: true });
+      future.onIOPub = ({ content }) => {
+        const codes = content.data?.["application/vnd.ftlc.reply+json"]?.cells ?? [], { content: notebook } = panel;
+        codes.forEach((source, k) => notebook.model.sharedModel.insertCell(notebook.activeCellIndex + 1 + k, { cell_type: "code", source, metadata: {} }));
+        if (codes.length) notebook.scrollToItem(notebook.activeCellIndex + codes.length).catch(() => {});
+      };
     }
 
     function button(panel) {

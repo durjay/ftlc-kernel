@@ -3,13 +3,14 @@ from __future__ import annotations
 import base64, itertools, json, os, signal, threading, time
 from ipykernel.kernelbase import Kernel
 from . import __version__
+from .attach import Desk
 from .engine import Session
 from .libraries import take
 from . import explore, replay
 from .plot import Family, Plot, Slider, Stat
 from .scene import Animation, Surface
 
-REPLY, DRAFT = "application/vnd.ftlc.reply+json", "application/vnd.ftlc.draft+json"
+REPLY, DRAFT, CELL = "application/vnd.ftlc.reply+json", "application/vnd.ftlc.draft+json", "application/vnd.ftlc.cell+json"
 RED, BOLD, DIM, OFF = "\x1b[31m", "\x1b[1m", "\x1b[2m", "\x1b[0m"
 
 
@@ -37,6 +38,7 @@ class FtlcKernel(Kernel):
         super().__init__(**kw)
         self.session_cpp: Session | None = None
         self._start()
+        self.desk = Desk(getattr(self.parent, "abs_connection_file", ""))               # where an agent finds this notebook
         self.slow = set()                                # cells that are slow without optimization
         self.behind = {}                                 # cells that use what was defined anew since, for an extension that sees no replies
         self.tape = None                                 # while a list: outputs go there instead of to the notebook
@@ -63,6 +65,7 @@ class FtlcKernel(Kernel):
             return dict(error, status="error", execution_count=self.execution_count)
         s = self.session_cpp
         ok = dict(status="ok", execution_count=self.execution_count, payload=[], user_expressions={})
+        if store_history: self.desk.ran(str(cell_id or ""))
         if self.due and self.taped and cell_id == self.taped[0]:
             in_time, self.due = time.monotonic() < self.due, None
             if in_time:                                  # whatever the code says by now: this run was asked for to show the last one
@@ -148,6 +151,10 @@ class FtlcKernel(Kernel):
             at = self.session_cpp.inputs.setdefault(str(want["cell_id"]), {})
             at.update((str(k), float(v)) for k, v in want["inputs"].items())
             reply = dict(status="ok")
+        elif "tool" in want:                              # an agent, see attach.py
+            reply = self.desk.answer(self.session_cpp, want)
+            if want["tool"] == "add_cell": self.send_response(self.iopub_socket, "display_data", dict(data={CELL: {}}, metadata={}))         # a page that hears this comes to take it
+        elif "take" in want: reply = dict(status="ok", cells=self.desk.take())
         elif "show" in want:
             self.due = time.monotonic() + 3
             reply = dict(status="ok")
@@ -159,7 +166,7 @@ class FtlcKernel(Kernel):
 
     def _answer(self, reply):
         self.send_response(self.iopub_socket, "display_data", dict(data={REPLY: reply}, metadata={}))
-        return dict(status="ok", execution_count=self.execution_count, payload=[], user_expressions={})
+        return dict(status="ok", execution_count=self.execution_count, payload=[], user_expressions={}, ftlc=reply)
 
     async def _for_later(self, code, want):
         """A live run. No extension of VS Code can put outputs into a cell. So they are kept, and after {"show": ...} the next run of the cell shows them without running."""
@@ -250,5 +257,6 @@ class FtlcKernel(Kernel):
         return dict(status=s, indent="    ") if s == "incomplete" else dict(status=s)
 
     def do_shutdown(self, restart):
+        self.desk.close()
         if self.session_cpp: self.session_cpp.close()
         return dict(status="ok", restart=restart)

@@ -56,6 +56,8 @@ pip install "ftlc-kernel[mcp]"
 claude mcp add ftlc -- "$(which ftlc-kernel)" mcp
 ```
 
+Or let it into [the notebook you have open](docs/guide.md#in-your-open-notebook): it sees your variables, tries things without changing them, and suggests cells.
+
 It works with [any MCP client](docs/guide.md#agents). Cells run with your full rights, so use a [sandbox](docs/design.md#sandbox) for an agent you do not watch.
 
 ## More

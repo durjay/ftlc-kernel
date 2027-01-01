@@ -1,4 +1,4 @@
-"""ftlc-kernel install [--ftlc <path>] [--prefix <dir>] | ftlc-kernel mcp | ftlc-kernel agent | ftlc-kernel kernel -f <connection file>"""
+"""ftlc-kernel install [--ftlc <path>] [--prefix <dir>] | ftlc-kernel mcp [--notebook [part of its name]] | ftlc-kernel agent | ftlc-kernel kernel -f <connection file>"""
 from __future__ import annotations
 import json, shutil, sys, tempfile
 from pathlib import Path
@@ -62,7 +62,8 @@ def main():
     elif cmd == "mcp":
         try: from .mcp_server import serve
         except ModuleNotFoundError as e: sys.exit(f"{e}. The MCP server needs one more package: pip install 'mcp>=2.4,<3'")
-        serve()
+        if sys.argv[2:3] not in ([], ["--notebook"]): sys.exit(__doc__)
+        serve(" ".join(sys.argv[3:]) if sys.argv[2:] else None)
     elif cmd == "kernel":
         from ipykernel.kernelapp import IPKernelApp
         from .kernel import FtlcKernel

@@ -190,7 +190,8 @@ Editors without the Marketplace can [install the file](https://github.com/durjay
 | `%flags -O3` | Sets compiler options |
 | `%reset` | Starts over |
 | `ftlc-kernel install` | Adds the kernel and the JupyterLab extension for your user. Only needed if Jupyter is in another environment, or with `--ftlc <path>` to choose a compiler. `--prefix <dir>` chooses a place |
-| `ftlc-kernel mcp` | The MCP server |
+| `ftlc-kernel mcp` | The MCP server, with a session of its own |
+| `ftlc-kernel mcp --notebook` | The MCP server for the notebook you have open. A part of its name can follow |
 | `ftlc-kernel agent` | JSON lines for programs: `{"code": "...", "input": "..."}`, `{"op": "vars"}` or `{"op": "reset"}` |
 
 ## Agents
@@ -203,6 +204,22 @@ Editors without the Marketplace can [install the file](https://github.com/durjay
 | `replay` | Lists every change of every variable, up to a crash. Or only some: those of `total`, those where `total > 1000`, steps 120 to 150, and the state then |
 | `variables` | Shows the live variables |
 | `reset` | Starts over |
+
+### In your open notebook
+
+```sh
+claude mcp add ftlc-notebook -- "$(which ftlc-kernel)" mcp --notebook
+```
+
+Now the agent sees the variables of the notebook you work in, in JupyterLab or VS Code. Ask it why a loop goes wrong, or which value gives the result you want.
+
+- **It tries, and nothing stays.** Each of its runs is undone, so your variables are as before. Files and the network are not undone.
+- **It suggests cells.** `add_cell` puts one below your current cell. It does not run until you run it.
+- Your cells and its tries take turns. A try is stopped after 15 seconds at most.
+- With more than one notebook open, it asks which one, or you name it: `--notebook ball`.
+- In VS Code, suggested cells need our extension, and your permission for it to use the kernel.
+
+Besides `add_cell`, it has the tools above without `reset`, `cells` for the code of the notebook, and `notebooks` for the open ones.
 
 [Limits, statuses and the sandbox](design.md#agents)
 

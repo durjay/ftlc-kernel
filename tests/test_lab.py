@@ -429,3 +429,25 @@ def test_libraries_and_input(tmp_path_factory):
         page.call("Input.insertText", text="Ada")
         for kind in ("keyDown", "keyUp"): page.call("Input.dispatchKeyEvent", type=kind, key="Enter", code="Enter", windowsVirtualKeyCode=13, text="\r" if kind == "keyDown" else "")
         wait(lambda: "hi Ada" in page.output(1))
+
+
+def test_an_agent_suggests_a_cell(tmp_path_factory):
+    pytest.importorskip("mcp")
+    import anyio
+    from mcp import Client, StdioServerParameters
+    d = tmp_path_factory.mktemp("agent")
+    with jupyterlab(d, ["int n = 4;", "n"]) as page:
+        run(page, 0)
+
+        async def go():
+            async with Client(StdioServerParameters(command=sys.executable, args=["-m", "ftlc_kernel", "mcp", "--notebook"], env=dict(os.environ, JUPYTER_RUNTIME_DIR=str(d / "data/runtime")))) as c:
+                async def call(tool, **args):
+                    r = await c.call_tool(tool, args)
+                    return r.content[0].text
+                return [await call("notebooks"), await call("run", code="n = 5; n"), await call("add_cell", code="n * 2", note="Twice as many")]
+        name, tried, added = anyio.run(go)
+        assert name.endswith("a.ipynb") and "value:\n5" in tried and "has not run" in added, added
+        wait(lambda: page.js("document.querySelectorAll('.jp-CodeCell').length") == 3)
+        assert page.source(1) == "// Twice as many\nn * 2" and page.output(1) == "" and page.source(2) == "n"
+        run(page, 1)
+        wait(lambda: page.output(1).endswith("8"))           # not 10: the try is undone
