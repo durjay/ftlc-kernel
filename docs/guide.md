@@ -10,6 +10,7 @@ How to use ftlc-kernel. How it works inside is in [design.md](design.md).
 - [Replay](#replay)
 - [Other languages](#other-languages)
 - [VS Code](#vs-code)
+- [A page to share](#a-page-to-share)
 - [Commands](#commands)
 - [Agents](#agents)
 - [Problems](#problems)
@@ -181,6 +182,16 @@ Editors without the Marketplace can [install the file](https://github.com/durjay
 - A new notebook begins with a Python cell, which a C++ kernel never runs. Choosing **C++23 (FTLC)** makes it C++.
 - At the first use, VS Code asks whether the extension may run code in the kernel. Without that, pictures still work.
 
+## A page to share
+
+```sh
+ftlc-kernel html notebook.ipynb          # writes notebook.html; --dark for a dark page
+```
+
+One file that needs no kernel and no Jupyter: surfaces turn, animations play, and plots show their values under the mouse. Sliders and dragged numbers
+stay still, as they would need the compiler. Save the notebook after its last run, as the page shows the saved outputs. It needs `nbconvert`, which comes with
+JupyterLab. Only formulas and diagrams in text cells are loaded from the internet.
+
 ## Commands
 
 | | |
@@ -192,6 +203,7 @@ Editors without the Marketplace can [install the file](https://github.com/durjay
 | `ftlc-kernel install` | Adds the kernel and the JupyterLab extension for your user. Only needed if Jupyter is in another environment, or with `--ftlc <path>` to choose a compiler. `--prefix <dir>` chooses a place |
 | `ftlc-kernel mcp` | The MCP server, with a session of its own |
 | `ftlc-kernel mcp --notebook` | The MCP server for the notebook you have open. A part of its name can follow |
+| `ftlc-kernel html a.ipynb` | [A page to share](#a-page-to-share) |
 | `ftlc-kernel agent` | JSON lines for programs: `{"code": "...", "input": "..."}`, `{"op": "vars"}` or `{"op": "reset"}` |
 
 ## Agents

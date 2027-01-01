@@ -32,6 +32,7 @@ Starting a new binary instead of loading it would add about 100 ms per cell on m
 | `native.py`, `native.hpp` | Cells for other compilers |
 | `kernel.py` | Jupyter kernel |
 | `names.py`, `explore.py` | Names without `std::`; ranges and wanted results |
+| `export.py` | A notebook as one page; draws with the `views.js` of `labextension/` |
 | `labextension/` | JupyterLab extension for dragging numbers: one plain JavaScript file, no build |
 | `mcp_server.py`, `tools.py`, `attach.py` | MCP server; what its tools do; the way into an open notebook |
 | `__main__.py` | Commands; JSON-lines interface for agents |

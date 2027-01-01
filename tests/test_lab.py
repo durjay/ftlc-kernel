@@ -451,3 +451,32 @@ def test_an_agent_suggests_a_cell(tmp_path_factory):
         assert page.source(1) == "// Twice as many\nn * 2" and page.output(1) == "" and page.source(2) == "n"
         run(page, 1)
         wait(lambda: page.output(1).endswith("8"))           # not 10: the try is undone
+
+
+def test_a_saved_page_is_alive(tmp_path):
+    """Without a kernel or a server: what `ftlc-kernel html` writes, in the browser."""
+    from ftlc_kernel.engine import Session
+    s, out = Session(flags=["-O0"]), []
+    for code in ("plot(vector{1, 4, 2})", "surface([](double x, double y) { return x * y; })", "animate(4, [](Frame& f) { f.circle(f.t, 0, .2); })", 'stat("</script><img src=x onerror=document.title=1>", slider("N", 0, 9, 3));'):
+        assert s.execute(code, on_rich=out.append).status == "ok"
+    s.close()
+    cell = dict(cell_type="code", id="a", metadata={}, execution_count=1, source="", outputs=[dict(output_type="display_data", metadata={}, data=x.bundle()) for x in out])
+    from ftlc_kernel.export import page as made
+    (tmp_path / "a.html").write_text(made(json.dumps(dict(nbformat=4, nbformat_minor=5, metadata={}, cells=[cell])), title="Mine"))
+    chrome = subprocess.Popen([CHROME, "--headless=new", "--no-first-run", "--remote-debugging-port=0", f"--user-data-dir={tmp_path / 'chrome'}", "--window-size=1100,1800", "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        at = wait(lambda: (tmp_path / "chrome/DevToolsActivePort").read_text().split()[0])
+        page = Page(wait(lambda: next(p for p in json.load(urllib.request.urlopen(f"http://127.0.0.1:{at}/json")) if p["type"] == "page"))["webSocketDebuggerUrl"])
+        page.call("Emulation.setEmulatedMedia", features=[dict(name="prefers-reduced-motion", value="no-preference")])
+        page.call("Page.navigate", url=f"file://{tmp_path}/a.html")
+        wait(lambda: page.js("document.querySelectorAll('.ftlc-saved > :is(.ftlc-plot, .ftlc-scene, .ftlc-slider, .ftlc-stat)').length") == 5, 20)
+        clock = lambda: page.js("document.querySelector('.ftlc-scene .ftlc-bar output').textContent")
+        now = clock()
+        wait(lambda: clock() != now)                         # it plays
+        x, y, w, h = page.js("(b => [b.x, b.y, b.width, b.height])(document.querySelector('.ftlc-plot img').getBoundingClientRect())")
+        page.mouse("mouseMoved", x + w / 2, y + h / 2, held=False)
+        wait(lambda: "4" in page.js("document.querySelector('.ftlc-plot .ftlc-value').textContent"))
+        assert page.js("document.querySelector('.ftlc-slider input').disabled") and page.js("document.title") == "Mine"
+    finally:
+        chrome.terminate()
+        chrome.wait(20)
