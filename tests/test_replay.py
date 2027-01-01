@@ -58,9 +58,10 @@ def test_the_cell_does_what_it_did(s, name):
     assert "".join(traced) == "".join(plain) and made.count("\n") == code.count("\n")
     got = steps(replay.record(s, code))
     at = 0
-    for w in want:
-        assert w in got[at:], (w, got, made)
-        at = got.index(w, at) + 1
+    for line, values in want:                                # a step may say more, such as all of `a` after `a[1] = 7`
+        hit = next((k for k in range(at, len(got)) if got[k][0] == line and values.items() <= got[k][1].items()), None)
+        assert hit is not None, (line, values, got[at:], made)
+        at = hit + 1
 
 
 def test_up_to_the_crash(s):
@@ -103,7 +104,7 @@ def test_what_cannot_be_shown_is_left_out(s):
     r = replay.record(s, "struct Odd { int b : 3; }; Odd o{1}; o.b = 2; int k = 1; vector<int> many(1000, 4); many[3] = 5; string t(500, 'x');\nk = 2;")
     got = steps(r)
     assert (2, dict(k=2)) in got
-    assert (1, dict(many="{4, 4, 4, 4, 4, 4, 4, 4, ... 1000 values}")) in got and any(len(v.get("t", "")) == 160 for _, v in got)
+    assert (1, dict(many="[4, 4, 4, 4, 4, 4, 4, 4, ... 1000 values]")) in got and any(len(v.get("t", "")) == 160 for _, v in got)
 
 
 @pytest.mark.parametrize("code, why", [("1 + 1", "no statement"), ("int x = ;", "return"), ("int f( {", "ends inside"), ("%%sql\nselect 1", "only C\\+\\+ and Python"), ("nope = 3;", "nope")])
@@ -118,3 +119,17 @@ def test_python(s):
     assert s.execute("%%py\nt").status == "runtime_error"                    # it was a trial
     assert replay.record(s, "%%py\ni = 0\nwhile True: i += 1").full
     assert "ZeroDivisionError" in replay.record(s, "%%py\nx = 1\nx / 0").error
+
+
+def test_no_old_values(s):
+    """What is shown of a container or object is its state then, also after a change of one part of it."""
+    code = ('struct P { int x; vector<int> in; }; P p{1, {}}; vector<int> v{1, 2}; map<int, string> m; set<int> q; int i = 0;\n'
+            'v[0] = 9; m[3] = "c"; p.x = 5; p.in.push_back(7);\n'
+            'v.push_back(4), m.emplace(1, "a"), q.insert(2); v[i++]++;\nstd::cout.flush(); v.back() = 0;')
+    r = replay.record(s, code)
+    last = r.after(len(r.steps) - 1)
+    assert last["p"] == "P { x: 5, in: [7] }" and last["m"] == '{1: "a", 3: "c"}' and last["q"] == "{2}" and last["v"] == "[10, 2, 0]" and last["i"] == 1
+    assert not any("cout" in n for x in r.sites for n in x.names)
+    r = replay.record(s, "map<int, int> m; vector<int> v;\nfor (int i = 0; i < 20; i++) m[i] = i, v.push_back(i);")
+    last = r.after(len(r.steps) - 1)
+    assert last["m"] == "{0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7, ... 20 values}" and last["v"] == "[0, 1, 2, 3, 4, 5, 6, 7, ... 20 values]"

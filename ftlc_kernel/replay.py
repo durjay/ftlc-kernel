@@ -108,8 +108,8 @@ class Replay:
 
 
 class Reader:
-    def __init__(self, code: str, skip: set):
-        self.code, self.skip = code, skip
+    def __init__(self, code: str, skip: set, shown: set = frozenset()):
+        self.code, self.skip, self.shown = code, skip, shown
         self.t, self.edits, self.sites, self.keys = lex(code), [], [], []
         self.pair, stack = {}, []
         for i, x in enumerate(self.t):
@@ -127,7 +127,11 @@ class Reader:
 
     def calls(self, at: int, names: list) -> str:
         """at: the token that says which line it is."""
-        names = [n for n in dict.fromkeys(names) if (self.t[at].at, n) not in self.skip][:6]
+        names = list(dict.fromkeys(names))[:6]
+        # `v[0] = 9` also changes v. Where v is shown at all, it must not keep its old value.
+        whole = [m.group(1) for m in (re.match(r"(\w+)\s*[.\[]", n) for n in names) if m]
+        names += [w for w in dict.fromkeys(whole) if w in self.shown and w not in names]
+        names = [n for n in names if (self.t[at].at, n) not in self.skip]
         if not names or len(self.sites) >= 60_000: return ""
         line = self.line(at)
         self.keys.append([(self.t[at].at, n) for n in names])
@@ -353,8 +357,11 @@ class Reader:
             a, b = place
             text = " ".join(self.code[self.t[a].at:self.t[b].end].split())
             if any(self.s(j) in ("(", "++", "--", "=") for j in range(a, b + 1)): a = next(j for j in range(a, b + 1) if self.name(j)); text = self.s(a)
-            if text not in STREAMS: out.append(text)
-        if self.name(i) and self.s(i + 1) == "." and self.name(i + 2) and self.s(i + 3) == "(" and self.s(i) not in STREAMS: out.append(self.s(i))
+            if text.removeprefix("std::") not in STREAMS: out.append(text)
+        starts = [i, *(j + 1 for j in self.flat(i, end) if self.s(j) == ",")]
+        for a in starts:                                                     # v.push_back(x), a.b[i].insert(x)
+            _, b = self.after(a) or (a, a)
+            if self.s(b + 1) == "(" and self.s(b - 1) == "." and b - 2 >= a and self.s(a) != "*": add((a, b - 2))
         while k < end:
             if skip := next((b for a, b in inner if a <= k <= b), None): k = skip + 1; continue
             w = self.s(k)
@@ -369,11 +376,14 @@ class Reader:
 
 
 def instrument(code: str, skip: set = frozenset(), first: str = "") -> tuple[str, list[Site], list]:
-    r = Reader(code, skip)
-    i = 0
-    while r.s(i) == "#": i = r.statement(i, len(r.t))
-    if i < len(r.t): r.edit(r.t[i].at, first)
-    r.block(i, len(r.t))
+    shown: set = set()
+    for _ in range(2):                           # first to learn which variables it will show
+        r = Reader(code, skip, shown)
+        i = 0
+        while r.s(i) == "#": i = r.statement(i, len(r.t))
+        if i < len(r.t): r.edit(r.t[i].at, first)
+        r.block(i, len(r.t))
+        shown = {n for x in r.sites for n in x.names}
     out, at = "", 0
     for pos, _, text in sorted(r.edits): out, at = out + code[at:pos] + text, pos
     return out + code[at:], r.sites, r.keys

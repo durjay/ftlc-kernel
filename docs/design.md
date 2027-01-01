@@ -188,6 +188,7 @@ becomes `n = n / 2; jup_rec(1, 0, n);`. There is no debugger and no debug inform
 
 - What changes is read from the shape of the code, like in `split.py`: assignments, `++`, declarations, arguments, loop variables, `v.push_back(x)`.
   Changes through a function that takes a reference show up where that function assigns, if it is in the same cell.
+- After a change of a part, such as `v[0] = 9`, all of `v` is written down too, if it is shown anywhere. Of a long container, that is the first 8 values.
 - If FTLC does not take one of the calls, that one is left out and the cell compiled again.
 - The steps go to a file in shared memory. So they are there up to the last one after a crash, an exception or a stop.
 - A cell is ended after 50,000 steps. `constexpr` functions, `#if` parts and code of other cells are not recorded.

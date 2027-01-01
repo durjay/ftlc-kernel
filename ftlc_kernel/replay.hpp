@@ -39,10 +39,15 @@ inline void text(int site, int part, std::string_view s) {
 template <class T> std::string show(const T& v) {
   if constexpr (requires { v.size(); v.begin() != v.end(); requires !std::is_convertible_v<const T&, std::string_view>; }) {     // a long one costs no more than a short one
     if (v.size() > 12) {
-      std::string s = "{";
+      constexpr bool map = requires { typename T::mapped_type; }, set = requires { typename T::key_type; };      // the brackets of ftl::debug, which shows the short ones
+      std::string s = set ? "{" : "[";
       int k = 0;
-      for (const auto& x : v) { if (k++ == 8) break; s += ftl::debug_string(x) + ", "; }
-      return s + "... " + std::to_string(v.size()) + " values}";
+      for (const auto& x : v) {
+        if (k++ == 8) break;
+        if constexpr (map) s += ftl::debug_string(x.first) + ": " + ftl::debug_string(x.second) + ", ";
+        else s += ftl::debug_string(x) + ", ";
+      }
+      return s + "... " + std::to_string(v.size()) + " values" + (set ? "}" : "]");
     }
   }
   if constexpr (requires { ftl::debug_string(v); }) return ftl::debug_string(v);
