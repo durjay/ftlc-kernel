@@ -47,7 +47,7 @@ If you want to try one, open an issue first. It is a good place to ask, and to s
 ## A new version
 
 Change it in `pyproject.toml`, `ftlc_kernel/__init__.py`, `ftlc_kernel/labextension/package.json` and `vscode/package.json`, and name it in the [changelog](CHANGELOG.md). Then publish a release
-on GitHub with the tag `v` and the version, and attach `ftlc-kernel.vsix` (see below), to which the guide links. The package goes to PyPI by itself.
+on GitHub with the tag `v` and the version, and attach `ftlc-kernel.vsix` (see below), to which the guide links. The package goes to PyPI by itself; the extension is uploaded at the [Marketplace](https://marketplace.visualstudio.com/manage) by hand.
 
 ## The VS Code extension
 

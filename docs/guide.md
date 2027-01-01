@@ -161,16 +161,16 @@ This is also the way to libraries that FTLC cannot link: `%%clang++ -framework A
 
 ## VS Code
 
-1. Install Microsoft's [Jupyter extension](https://marketplace.visualstudio.com/items?itemName=ms-toolsai.jupyter).
+1. Install [C++ notebooks (FTLC)](https://marketplace.visualstudio.com/items?itemName=durjay.ftlc-kernel) in VS Code. It brings Microsoft's Jupyter extension along.
 2. Run `ftlc-kernel install` once in a terminal, so that VS Code finds the kernel.
 3. Open a notebook (`.ipynb`), and choose **C++23 (FTLC)** with the kernel button at the top right.
 
 What runs in a cell works: plots, tables, `std::cin` (a box at the top), `%use`, SQL, and going on after a crash or an interrupt.
 
-**With our extension** you can also turn surfaces, play animations, move sliders, drag numbers, and replay a cell. It needs ftlc-kernel 0.4.0 or later (`pip install -U ftlc-kernel`).
-Download [ftlc-kernel.vsix](https://github.com/durjay/ftlc-kernel/releases/latest/download/ftlc-kernel.vsix) and install it with **Extensions > ... > Install from VSIX**. It is not in the Marketplace yet.
+The extension needs ftlc-kernel 0.4.0 or later (`pip install -U ftlc-kernel`). With it, you can also turn surfaces, play animations, move sliders, drag numbers, and replay a cell.
+Editors without the Marketplace can [install the file](https://github.com/durjay/ftlc-kernel/releases/latest/download/ftlc-kernel.vsix) with **Extensions > ... > Install from VSIX**.
 
-![Replay in VS Code: at step 154 of 223, n is 9,232](media/vscode.png)
+![Replay in VS Code: at step 155 of 224, n is 9,232, the peak of the curve above](media/vscode.png)
 
 - The numbers of a cell stand below its first plot. Drag one sideways, or use the arrow keys, and the code and the plot follow. Escape puts it back.
 - **Replay**, at the bottom right of a cell, goes through its steps in the bottom panel, with the values beside the code. It works [as in JupyterLab](#replay).

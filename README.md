@@ -7,6 +7,7 @@
 [Guide](docs/guide.md) · [Tour](examples/tour.ipynb) · [VS Code](docs/guide.md#vs-code) · [For agents](#agents) · [How it works](docs/design.md)
 
 [![PyPI](https://img.shields.io/pypi/v/ftlc-kernel)](https://pypi.org/project/ftlc-kernel/)
+[![VS Code](https://img.shields.io/badge/VS_Code-extension-0078d4)](https://marketplace.visualstudio.com/items?itemName=durjay.ftlc-kernel)
 [![Tests](https://github.com/durjay/ftlc-kernel/actions/workflows/tests.yml/badge.svg)](https://github.com/durjay/ftlc-kernel/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -44,7 +45,7 @@ plot([&](double x) { return sin(omega * x) * exp(-x / 4); }, 0, 10)
 
 Now drag the `3.0` sideways.
 
-Something missing? See [Problems](docs/guide.md#problems). For VS Code, [add the extension](docs/guide.md#vs-code).
+Something missing? See [Problems](docs/guide.md#problems). For VS Code, [install the extension](https://marketplace.visualstudio.com/items?itemName=durjay.ftlc-kernel).
 
 ## Agents
 
