@@ -6,6 +6,7 @@ from array import array
 MIME = "application/x-jup-plot"
 WIDTH, HEIGHT, TOP, BOTTOM, RIGHT = 640, 280, 26, 28, 16
 # A notebook shows SVG as an image that cannot know the theme, so these colors have to be readable on white and on black.
+# VS Code paints a white background behind every SVG, unless the picture says something else itself.
 BLUE, INK, LINE = "#338ced", "#7a7a7a", "#808080"
 FONT = "system-ui, -apple-system, 'Segoe UI', sans-serif"
 
@@ -91,7 +92,7 @@ class Plot:
         def px(x): return left + (x - x0) * sx
         def py(y): return top + (y1 - y) * sy
 
-        out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{high}" viewBox="0 0 {WIDTH} {high}" role="img" font-family="{FONT}" font-size="12" fill="{INK}">',
+        out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{high}" viewBox="0 0 {WIDTH} {high}" role="img" style="background:none" font-family="{FONT}" font-size="12" fill="{INK}">',
                f"<title>{esc(self.text(0))}</title>"]
         self.box = [left, top, WIDTH - left - RIGHT, high - top - bottom, x0, x1, y0, y1]
         if self.title: out.append(f'<text x="{left}" y="16" font-size="14" font-weight="600">{esc(self.title)}</text>')

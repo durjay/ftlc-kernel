@@ -53,7 +53,7 @@ class Surface:
         left, top, size, scale = 52, 26, 300, 255 / ((self.hi - self.lo) or 1)
         pixels = b"".join(bytes((*TABLE[int((v - self.lo) * scale)], 255)) if math.isfinite(v) else b"\0\0\0\0" for j in reversed(range(ny)) for v in z[j * nx:(j + 1) * nx])
         esc, o = html.escape, self.options
-        out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="460" height="360" viewBox="0 0 460 360" role="img" font-family="{FONT}" font-size="12" fill="{INK}"><title>{esc(self.text(0))}</title>',
+        out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="460" height="360" viewBox="0 0 460 360" role="img" style="background:none" font-family="{FONT}" font-size="12" fill="{INK}"><title>{esc(self.text(0))}</title>',
                f'<image x="{left}" y="{top}" width="{size}" height="{size}" preserveAspectRatio="none" href="{png(nx, ny, pixels)}"/>']
         if o.get("title"): out.append(f'<text x="{left}" y="16" font-size="14" font-weight="600">{esc(o["title"])}</text>')
         for k, (a, b) in enumerate((self.at[:2], self.at[2:])):
@@ -160,7 +160,7 @@ class Animation:
             out.append(f'<svg x="{x}" y="{y}" width="{wide}" height="{high}" viewBox="0 0 640 {self.high}">{self.still(k)}</svg><rect x="{x + .5}" y="{y + .5}" width="{wide - 1}" height="{high - 1}" fill="none" stroke="{LINE}" stroke-opacity=".5"/>'
                        f'<text x="{x}" y="{y + high + 14}" font-size="11" fill="{INK}">{k / self.rate:.2f} s</text>')
         rows = (len(self.some()) + 2) // 3
-        return f'<svg xmlns="http://www.w3.org/2000/svg" width="640" height="{rows * (high + 24)}" viewBox="0 0 640 {rows * (high + 24)}" role="img" font-family="{FONT}">{"".join(out)}</svg>'
+        return f'<svg xmlns="http://www.w3.org/2000/svg" width="640" height="{rows * (high + 24)}" viewBox="0 0 640 {rows * (high + 24)}" role="img" style="background:none" font-family="{FONT}">{"".join(out)}</svg>'
 
     def text(self) -> str:
         """What is where at a few moments."""

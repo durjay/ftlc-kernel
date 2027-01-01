@@ -84,6 +84,14 @@ def test_odd_values(points, kind):
     assert not re.search(r'="[^"]*\b(nan|inf)\b', p.svg()) and p.text()
 
 
+def test_no_background_of_others():
+    """VS Code would paint it white, also in a dark theme."""
+    s, got = Session(), []
+    try: s.execute("plot({1, 2}); surface([](double x, double y) { return x * y; }); animate(1, [](Frame& f) { f.circle(0, 0, 1); });", on_rich=got.append)
+    finally: s.close()
+    assert len(got) == 3 and all('style="background:none"' in x.bundle()["image/svg+xml"].split(">")[0] for x in got)
+
+
 def test_values_in_braces(run):
     assert "Oslo: 12, Rome: 19.5" in run('bars({"Oslo", "Rome"}, {12, 19.5})').text()
     assert "Oslo: 1, Rome: 2" in run('vector<int> n{1, 2}; bars({"Oslo", "Rome"}, n)').text()

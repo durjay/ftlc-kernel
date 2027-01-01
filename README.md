@@ -30,7 +30,7 @@ pip install jupyterlab "ftlc-kernel[languages]"
 jupyter lab
 ```
 
-Choose **C++23 (FTLC)** (is it missing? [Here is why](docs/guide.md#problems)) and run your first cell:
+It also works in [VS Code](docs/guide.md#vs-code), without dragging and Replay. In JupyterLab, choose **C++23 (FTLC)** (is it missing? [Here is why](docs/guide.md#problems)) and run your first cell:
 
 ```cpp
 double omega = 3.0;

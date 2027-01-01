@@ -2,6 +2,10 @@
 
 Changes that users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com), the versions [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+- **VS Code:** plots no longer sit in white boxes in a dark theme. The guide says [how to use it there](docs/guide.md#vs-code) and what is missing
+
 ## 0.3.0 (2026-12-31)
 
 - **Your own code and libraries:** `#include "mine.h"` finds headers beside the notebook, `%use ./folder` compiles a folder of sources along, and `%use json` downloads a library. 15 popular ones are known to work, and `%use owner/repository@version` tries any other on GitHub

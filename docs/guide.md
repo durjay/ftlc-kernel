@@ -9,6 +9,7 @@ How to use ftlc-kernel. How it works inside is in [design.md](design.md).
 - [Live](#live)
 - [Replay](#replay)
 - [Other languages](#other-languages)
+- [VS Code](#vs-code)
 - [Commands](#commands)
 - [Agents](#agents)
 - [Problems](#problems)
@@ -158,6 +159,17 @@ total(v.data(), v.size())      // 6.5, the vector is not copied
 
 This is also the way to libraries that FTLC cannot link: `%%clang++ -framework Accelerate`. [Details](design.md#other-compilers)
 
+## VS Code
+
+1. Install Microsoft's [Jupyter extension](https://marketplace.visualstudio.com/items?itemName=ms-toolsai.jupyter).
+2. Run `ftlc-kernel install` once in a terminal, so that VS Code finds the kernel.
+3. Open a notebook (`.ipynb`), and choose **C++23 (FTLC)** with the kernel button at the top right.
+
+What runs in a cell works: plots, tables, `std::cin` (a box at the top), `%use`, SQL, and going on after a crash or an interrupt.
+
+Not there yet is what our extension adds to JupyterLab: dragging numbers, sliders, Live and Replay. Surfaces and animations show as still pictures. VS Code
+also suggests only words of the notebook after `.`, not members, as it does not ask the kernel.
+
 ## Commands
 
 | | |
@@ -190,7 +202,7 @@ This is also the way to libraries that FTLC cannot link: `%%clang++ -framework A
 - **pip cannot build `quickjs` on Linux.** There is no ready-made package of it for Arm, so pip compiles it. Install Python's headers first, with
   `sudo apt install python3-dev` on Ubuntu and Debian. Without `[languages]`, everything but the JavaScript and Lua cells works.
 - **`ftlc-kernel: command not found`.** Activate the environment you installed it in.
-- **Numbers cannot be dragged.** The extension is new to a JupyterLab that was already open: reload the page.
+- **Numbers cannot be dragged.** This works in JupyterLab only. There, the extension is new to a JupyterLab that was already open: reload the page.
 - **A variable "lived only in that cell".** Its type holds code, such as a `std::function`. [Why](design.md#values-that-hold-code)
 - **A library does not compile.** Its newest release may be too new for FTLC: try an older one, as in `%use fmt@11.2.0`.
 - **A cell runs into something FTLC does not support.** Try it in `%%clang++`, and please [report it](https://github.com/durjay/ftlc-kernel/issues).

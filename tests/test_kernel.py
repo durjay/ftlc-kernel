@@ -1,6 +1,8 @@
 """The kernel through a real Jupyter client."""
-import os, shutil, time
+import json, os, shutil, time
+from pathlib import Path
 import pytest
+import ftlc_kernel
 from jupyter_client.manager import KernelManager
 from jupyter_client.kernelspec import KernelSpec
 import sys
@@ -31,6 +33,12 @@ def test_execute(kc):
     assert kc.complete("std::v", reply=True, timeout=10)["content"]["matches"] == []
     assert kinds["stream"]["text"] == "hi\n" and kinds["display_data"]["data"] == {"image/svg+xml": "<svg/>"}
     assert kinds["execute_result"]["data"]["text/plain"] == "[1, 2]"
+
+
+def test_language_keeps_its_name(kc):
+    """VS Code runs a cell only if the kernel has the language the notebook was saved with. So with another name, such as cpp, no older notebook would run there."""
+    spec = json.loads((Path(ftlc_kernel.__file__).parent / "kernelspec/kernel.json").read_text())
+    assert spec["language"] == kc.kernel_info(reply=True, timeout=10)["content"]["language_info"]["name"] == "c++"
 
 
 def test_plot(kc):
