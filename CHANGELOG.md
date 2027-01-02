@@ -2,7 +2,7 @@
 
 Changes that users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com), the versions [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 0.6.1 (2027-01-01)
 
 - C's `getline`, `getdelim`, `fread` and `read` ask for input below the cell, and so does everything in `%%c` cells
 - Fixed in JupyterLab: a plot dragged onto a cell put its SVG into the code
