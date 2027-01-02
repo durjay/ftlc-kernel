@@ -40,7 +40,7 @@ def lines(known: dict, used: set, own: set) -> list[str]:
     for name, (header, space) in known.items():
         bare = name.removeprefix("std::")
         if bare not in used: continue
-        out.append(f'#include "{header}"' if header.endswith(".hpp") else f"#include <{header}>")
+        out.append(f"#include <{header}>")
         if space and bare not in own: out.append(f"namespace {bare} = std::{bare};" if bare in SPACES else f"using {space}::{name};")
     return list(dict.fromkeys(out))
 

@@ -2,6 +2,12 @@
 
 Changes that users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com), the versions [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+- C's `getline`, `getdelim`, `fread` and `read` ask for input below the cell, and so does everything in `%%c` cells
+- Fixed: with a file of your own named `plot.hpp`, `input.hpp`, `scene.hpp`, `share.hpp` or `prelude.hpp` beside the notebook, `plot` or even every cell failed to compile
+- Fixed: a cell with a `getchar` of its own did not compile if it also used `scanf`, in 0.6.0
+
 ## 0.6.0 (2027-01-01)
 
 - **Fixed in Replay, wrong in 0.1.0 to 0.5.0:** after `v[0] = 9` or `p.x = 5`, the value shown for all of `v` or `p` was the old one. Changes after a comma, as in `v.push_back(1), m.emplace(2, 3);`, and of parts, as in `p.list.push_back(1);`, were left out

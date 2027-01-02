@@ -23,7 +23,7 @@ Variables, functions and classes stay from cell to cell. Define one again and th
 - Names of the standard library work without `std::` and without an include: `vector<int> v; sort(v.begin(), v.end());`
 - If a cell does not compile, nothing changes. After an exception, what ran before it stays. After a crash or an interrupt, the session is as it was before the cell.
 - A cell with a `main` runs as a program.
-- `std::cin`, `scanf` and `getchar` ask for a line below the cell.
+- `std::cin`, and C's `scanf`, `getchar`, `fgets`, `getline`, `fread` and `read` ask for a line below the cell, also in `%%c` cells.
 - Tab after `.` or `->` lists members, also of local variables in the cell you are typing.
 
 ## Libraries and your own files
