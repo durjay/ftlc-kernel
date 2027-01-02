@@ -227,6 +227,12 @@ def test_asked_line_by_line(cell):
     ("int n = 0, c; while ((c = getchar()) != EOF) n += c == 'x'; n", ["xx", "ax"], "3", 3),
     ("char c = 0; cin.get(c); cin.unget(); string s; cin >> s; s", ["hey"], '"hey"', 1),
     ("string s; cin >> s; cin.ignore(99, '\\n'); string l; getline(cin, l); s + l", ["a b", "c d"], '"ac d"', 2),
+    ("char* l = nullptr; size_t n = 0; string all; while (getline(&l, &n, stdin) > 0) all += l; free(l); all", ["a b", "c"], '"a b\\nc\\n"', 3),
+    ("char* l = nullptr; size_t n = 0; auto k = getdelim(&l, &n, ';', stdin); string s(l); free(l); s + to_string(k)", ["a", "b;c"], '"a\\nb;4"', 2),
+    ("char b[9] = {}; auto n = fread(b, 2, 2, stdin); string(b) + to_string(n)", ["abc"], '"abc\\n2"', 1),
+    ("#include <unistd.h>\nchar b[9] = {}; auto n = read(0, b, 8); string(b) + to_string(n)", ["abc"], '"abc\\n4"', 1),
+    ("#include <unistd.h>\nchar b[9] = {}; auto n = ::read(STDIN_FILENO, b, 8); n", [], "0", 1),
+    ("char b[9] = {}; cin.read(b, 5); char u[9]; cin.getline(u, 9); string t; getline(cin, t); string(b) + u + t", ["abc", "def", "g"], '"abc\\ndefg"', 3),      # the members are others
 ])
 def test_c_input(cell, code, lines, want, asked):
     left, asks, out = list(lines), [], []
@@ -235,10 +241,42 @@ def test_c_input(cell, code, lines, want, asked):
     assert out == [want] and len(asks) == asked and not left
 
 
+@pytest.mark.parametrize("code, lines, want, asked", [
+    ('int a, b; printf("two? "); scanf("%d %d", &a, &b);\na + b', ["3", "4"], "two? 7\n", 2),
+    ("#include <stdio.h>\n#include <stdlib.h>\nint main(void) { char *l = 0; size_t n = 0; while (getline(&l, &n, stdin) > 0) printf(\"<%s>\", l); free(l); }", ["ab", "c"], "<ab\n><c\n>", 3),
+    ("#include <unistd.h>\nchar b[9] = {0}; long n = read(0, b, 8); printf(\"%ld %s\", n, b);", ["hey"], "4 hey\n", 1),
+    ("char b[9] = {0}; fread(b, 1, 5, stdin); printf(\"%s|%c\", b, getchar());", ["hey", "you"], "hey\ny|o", 2),
+    ("char l[9]; fgets(l, 9, stdin); puts(l);", ["x"], "x\n\n", 1),
+    ("int getline(char s[], int most) { int c, n = 0; while (n < most - 1 && (c = getchar()) != EOF && c != '\\n') s[n++] = c; s[n] = 0; return n; }\nchar l[9]; printf(\"%d\", getline(l, 9)); puts(l);", ["abc"], "3abc\n", 1),      # as in the book
+])
+def test_input_in_c(cell, code, lines, want, asked):
+    left, asks, out = list(lines), [], []
+    r = cell.s.execute("%%c\n" + code, lambda n, t: out.append(t), ask=lambda: asks.append(1) or (left.pop(0) if left else None))
+    assert r.status == "ok", (r.error, r.diagnostics)
+    assert "".join(out) == want and len(asks) == asked and not left
+
+
+def test_mistakes_in_c_that_reads(cell):
+    for code, line in (('%%c\nint x;\nscanf("%d", &x);\nx = y;', 4), ('%%c\n#include <stdio.h>\nint main(void) {\n  int x; scanf("%d", &x);\n  x = y;\n}', 5)):
+        cell(code, status="compile_error")
+        assert cell.r.diagnostics[0]["line"] == line
+    cell("%%c\nint x; scanf(\"%d\", &x);", text="7", trial=True)
+    assert "no more input" not in str(cell.r.warnings)
+
+
 def test_files_are_read_as_before(cell, tmp_path):
     (tmp_path / "t").write_text("4 5\nline\n")
     assert cell(f'FILE* f = fopen("{tmp_path}/t", "r"); int a, b, c; int n = fscanf(f, "%d %d %d", &a, &b, &c); char l[9]; fgets(l, 9, f); fclose(f); scanf("%d", &c); to_string(n * 100 + a * 10 + b) + l + to_string(c)', text="6") == '"245line\\n6"'
     assert cell("int getchar() { return 7; } getchar()") == "7"
+    assert cell('int q; scanf("%d", &q); q * 10 + getchar()', text="4") == "47"                         # one of its own beside one of ours
+
+
+def test_own_files_with_our_names(cell, tmp_path):
+    for n in ("input.h", "input.hpp", "plot.hpp", "prelude.hpp", "share.hpp"): write(tmp_path / n, f"inline int mine_{n.replace('.', '_')} = 5;")
+    assert cell("int a; cin >> a; a", text="7") == "7"
+    cell('%%c\nint x; scanf("%d", &x); x', text="7")
+    assert cell.out == "7\n" and "plot" in cell("plot(vector{1, 2})").lower()
+    assert cell('#include "input.h"\n#include "input.hpp"\n#include "plot.hpp"\nmine_input_h + mine_input_hpp + mine_plot_hpp') == "15"
 
 
 def test_stopped_while_waiting(cell):

@@ -2,7 +2,7 @@
   "name": "ftlc-kernel",
   "displayName": "C++ notebooks (FTLC)",
   "description": "For ftlc-kernel: live C++ cells, numbers and results to drag, whole ranges of values, step-by-step replay, surfaces, and animations",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "publisher": "durjay",
   "license": "MIT",
   "repository": {

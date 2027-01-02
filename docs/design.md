@@ -138,8 +138,10 @@ fast enough to need no cache of object files: a small cell compiles in 21 ms, an
 **`std::cin`** reads a file that is the standard input of all cells. When it is at the end, the cell sends a frame as for an output and waits; the kernel
 asks the front end, appends the line and answers. What a cell leaves unread is dropped.
 
-`scanf`, `getchar` and `fgets(..., stdin)` read the same file through functions of our own (`input.hpp`). As it is a file, a `scanf` that reaches the end too
-early can go back and start over with one line more, so its values may come on several lines. C's `getline`, `fread` and `read` do not ask.
+C's functions read the same file through replacements of our own (`input.h`, for C++ and `%%c` cells), as FTLC's C library has no `funopen` or
+`fopencookie` to make such a stream. `getline` and `read` are defined anew instead of renamed by a macro, so `cin.getline` and `file.read` stay what they
+are. As it is a file, a `scanf` that reaches the end too early can go back and start over with one line more, so its values may come on several lines.
+`read` asks only where a cell names `stdin` or reads from descriptor 0. Programs of other compilers, as in `%%rust`, get no input.
 
 ## Live notebooks
 

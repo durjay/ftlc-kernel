@@ -13,7 +13,15 @@ from .split import Incomplete, Item, idents, split
 
 HERE = Path(__file__).parent
 REPLACE_KINDS = ("decl", "func", "pre")
-INPUT = {"cin", "stdin", "scanf", "getchar"}     # names that say a cell may read its standard input
+INPUT = {"cin", "stdin", "scanf", "vscanf", "getchar", "getchar_unlocked", "STDIN_FILENO"}     # names that say a cell may read its standard input
+READ = re.compile(r"\bread\s*\(\s*0\s*,")
+INSTEAD = {"scanf", "fscanf", "vscanf", "vfscanf", "getchar", "fgetc", "getc", "fgets", "fread", "getdelim", "getline", "read"}     # what input.h replaces
+
+
+def reading(used: set, own: set, texts, header: str) -> list[str]:
+    """The lines that let a cell ask for input, if it may read any."""
+    if not INPUT & (used - own) and not ("read" in used - own and any(READ.search(t) for t in texts)): return []
+    return [*(f"#define JUP_OWN_{n}" for n in sorted(INSTEAD & own) if n != "getline" or header == "input.h"), f'#include <{header}>']      # C++ can have several getline
 RESULT = 100_000                               # characters of a value that are shown
 
 
@@ -110,7 +118,7 @@ class Session:
     def _has_number_file(self) -> bool:
         """Does this ftlc have -fnumber-file, which keeps class and function numbers the same across builds?"""
         probe, out = self.dir / "probe.cpp", self.dir / "probe.txt"
-        probe.write_text('#include "prelude.hpp"\nint main() { return __jup::failed; }\n')
+        probe.write_text('#include <prelude.hpp>\nint main() { return __jup::failed; }\n')
         p = subprocess.run([self.ftlc, *self.flags, "-I", str(HERE), f"-fnumber-file={out}", str(probe), "-o", str(self.dir / "probe")], capture_output=True)
         if p.returncode or not out.exists(): return False
         # What every cell has. Only other names mean that a cell made something callable of its own.
@@ -235,18 +243,18 @@ class Session:
 
     def _program(self, old: list[Entry], body: list[Entry], new: set, kept: list[Entry] = (), frozen=lambda e: False):
         """The C++ for one cell, and a map from its lines to cell lines (FTLC's fix-its give physical lines)."""
-        lines, where = ['#include "prelude.hpp"'], {}
+        lines, where = ['#include <prelude.hpp>'], {}      # in < >, as a notebook may have a plot.hpp or an input.h of its own beside it
         every = [*old, *body, *kept]
         used, own = {n for e in every for n in e.item.ids}, {n for e in every for n in e.item.var.get("names", [e.item.name])}
         lines += (extra := short.lines(self.known, used, own))
-        if '#include "plot.hpp"' in extra:
+        if '#include <plot.hpp>' in extra:
             at = "".join(f'{{{c_text(k)}, {v!r}}}, ' for k, v in self.at.items())
             lines.append(f"namespace __jup {{ const Input inputs[] = {{{at}{{nullptr, 0}}}}; }}")
-        if INPUT & used - own: lines.append('#include "input.hpp"')
-        if any("jup_native" in e.item.ids for e in [*old, *body]): lines.append('#include "native.hpp"')
-        if any("__jrec" in e.item.ids for e in body): lines.append('#include "replay.hpp"')
-        if any("__jup" in e.item.ids for e in body): lines.append('#include "sql.hpp"')
-        if any(e.item.ids & {"jup_share", "jup_load"} or e.item.kind == "expr" for e in body): lines.append('#include "share.hpp"')
+        lines += reading(used, own, (e.item.text for e in every), "input.hpp")
+        if any("jup_native" in e.item.ids for e in [*old, *body]): lines.append('#include <native.hpp>')
+        if any("__jrec" in e.item.ids for e in body): lines.append('#include <replay.hpp>')
+        if any("__jup" in e.item.ids for e in body): lines.append('#include <sql.hpp>')
+        if any(e.item.ids & {"jup_share", "jup_load"} or e.item.kind == "expr" for e in body): lines.append('#include <share.hpp>')
 
         # FTLC names a lambda after the tokens of the declaration around it and the file name where that declaration
         # starts. So generated lines always say "session", and code compiled again later keeps its names. Their line
@@ -621,7 +629,8 @@ class Session:
         except Incomplete as x:
             res.status, res.error = "incomplete", dict(name="IncompleteCode", message=f"the cell ends inside a {x}" if str(x) != ";" else "expected ';' at the end of the cell")
             return res
-        lines, where = [f"#include <{h}.h>" for h in ("stdio", "stdlib", "string", "math", "stdint", "stdbool")], {}
+        asks = reading({n for i in items for n in i.ids}, {i.name for i in items}, [code], "input.h")
+        lines, where = [*(f"#include <{h}.h>" for h in ("stdio", "stdlib", "string", "math", "stdint", "stdbool")), *asks], {}
 
         def add(it, before="", after=""):
             line = code[:it.at].count("\n") + 1
@@ -631,7 +640,7 @@ class Session:
                 lines.append((before + " " * max(0, col - len(before)) if k == 0 else "") + s)
                 where[len(lines)] = (cell, line + k)
             if after: lines.append(after)
-        if any(i.name == "main" for i in items): lines, where = [f'#line 1 "{cell}"', *code.split("\n")], {k + 2: (cell, k + 1) for k in range(code.count("\n") + 1)}
+        if any(i.name == "main" for i in items): lines, where = [*asks, f'#line 1 "{cell}"', *code.split("\n")], {len(asks) + k + 2: (cell, k + 1) for k in range(code.count("\n") + 1)}
         else:
             lines.append('#define JUP_SHOW(x) printf(_Generic((x), char: "%c\\n", char*: "%s\\n", const char*: "%s\\n", float: "%g\\n", double: "%.15g\\n", '
                          'unsigned: "%u\\n", long: "%ld\\n", unsigned long: "%lu\\n", long long: "%lld\\n", unsigned long long: "%llu\\n", default: "%d\\n"), (x))')

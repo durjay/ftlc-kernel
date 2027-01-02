@@ -25,6 +25,8 @@ ftlc-kernel runs C++23 in Jupyter and VS Code. Each cell is compiled to native c
 - **Use a library** in one line: `%use json`
 - **Mix in 14 more languages:** SQL, Python, JavaScript, Lua, Rust, Swift, Go, C, Objective-C, Objective-C++, Fortran, D, COBOL and assembly. [How they work together](docs/guide.md#other-languages)
 
+**[Try it in your browser](https://mybinder.org/v2/gh/durjay/ftlc-kernel/try-online?urlpath=lab/tree/examples/tour.ipynb)**, with nothing to install. It starts on a free server of [Binder](https://mybinder.org), which can take a minute or two.
+
 ## Install
 
 On an Apple silicon Mac or Linux, with Python 3.12 or later and a C compiler:

@@ -58,7 +58,9 @@ class Page:
     def picture(self, cell): return self.js(f"(i => i ? fetch(i.src).then(r => r.text()).catch(() => '') : '')(document.querySelectorAll('.jp-CodeCell')[{cell}].querySelector('img'))")
 
     def drag(self, cell, text, pixels, keys=0, step=4, pause=0.0):
-        x, y = self.find(cell, text)
+        seen = []
+        wait(lambda: seen.append(self.find(cell, text)) or len(seen) > 1 and seen[-1] and seen[-1] == seen[-2])        # until outputs above have their height
+        x, y = seen[-1]
         self.mouse("mouseMoved", x, y, held=False, keys=keys)
         self.mouse("mousePressed", x, y, keys=keys)
         for k in range(step, abs(pixels) + 1, step):
@@ -144,6 +146,18 @@ def test_dragging_changes_nothing_until_let_go(lab):
     wait(lambda: lab.status() == "")
     run(lab, 3)
     wait(lambda: lab.output(3).endswith("[1, 7, 17]"))
+
+
+def test_a_picture_is_not_dropped_into_code(lab):
+    """The browser gives a dragged picture as a file, and the editor would put its SVG into the cell."""
+    source = lab.source(3)
+    at = "(b => [b.x + b.width / 2, b.y + Math.min(60, b.height / 2)])(document.querySelectorAll('.jp-CodeCell')[%d].querySelector('%s').getBoundingClientRect())"
+    (x, y), (u, v) = lab.js(at % (4, ".jp-OutputArea img")), lab.js(at % (3, ".cm-content"))
+    lab.mouse("mouseMoved", x, y, held=False), lab.mouse("mousePressed", x, y)
+    for k in range(1, 11): lab.mouse("mouseMoved", x + (u - x) * k / 10, y + (v - y) * k / 10), time.sleep(0.03)
+    lab.mouse("mouseReleased", u, v)
+    time.sleep(0.5)
+    assert lab.source(3) == source
 
 
 def test_escape_and_click(lab):

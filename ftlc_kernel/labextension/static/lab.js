@@ -614,6 +614,16 @@
       if (drag && e.key === "Escape") e.preventDefault(), e.stopPropagation(), finish("undo");
     }, true);
     document.addEventListener("scroll", () => (drag ? place(drag) : highlight(null)), true);
+
+    // A browser gives a dragged picture as a file, and the editor would put its SVG into the code. Out to the desktop it may go.
+    let pulled = false;
+    document.addEventListener("dragstart", e => { pulled = e.target.tagName === "IMG" && !!e.target.closest(".jp-OutputArea"); }, true);
+    document.addEventListener("dragend", () => { pulled = false; }, true);
+    for (const kind of ["dragenter", "dragover", "drop"]) document.addEventListener(kind, e => {
+      if (!pulled || !e.target.closest?.(".cm-editor")) return;
+      e.preventDefault(), e.stopPropagation();
+      e.dataTransfer.dropEffect = "none";
+    }, true);
   }
 
   (window._JUPYTERLAB ??= {})["ftlc-kernel"] = {
