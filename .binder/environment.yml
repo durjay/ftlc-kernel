@@ -4,4 +4,4 @@ dependencies:
   - python=3.12
   - jupyterlab=4
   - pip
-  - pip: ["ftlc-kernel[languages]>=0.6"]
+  - pip: ["ftlc-kernel[languages]>=0.6.1"]
