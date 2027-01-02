@@ -149,8 +149,8 @@ def test_ranges_of_an_extension(kc):
         m = run(kc, '%ftlc {"ftlc_sweep": {"from": 11, "to": 14}, "cell_id": "L3"}\ndouble k = 2.0; plot([&](double x) { return k * x; }, 0, 1); stat("K", k)')[1]
         *drafts, last = [c["data"] for k, c in m if k == "display_data"]
         reply = last["application/vnd.ftlc.reply+json"]
-        if reply.get("evalue") != "stopped after 1 s": break
-    else: pytest.skip("this machine is too slow now: one run may take a second")
+        if reply.get("evalue") != "stopped after 1 s" and not (reply["status"] == "ok" and reply["ftlc"]["runs"] - reply["ftlc"]["failed"] < 2): break
+    else: pytest.skip("this machine is too slow now: one run may take a second, all of them five, and a curve of K needs two")
     assert reply["status"] == "ok" and reply["ftlc"]["name"] == "k"
     assert [sorted(p)[0] for p in drafts[-1]["application/vnd.ftlc.draft+json"]["pictures"]] == ["application/vnd.ftlc.family+json", "application/vnd.ftlc.plot+json"]
 

@@ -5,6 +5,7 @@ Changes that users notice, newest first. The format follows [Keep a Changelog](h
 ## Unreleased
 
 - C's `getline`, `getdelim`, `fread` and `read` ask for input below the cell, and so does everything in `%%c` cells
+- Fixed in JupyterLab: a plot dragged onto a cell put its SVG into the code
 - Fixed: with a file of your own named `plot.hpp`, `input.hpp`, `scene.hpp`, `share.hpp` or `prelude.hpp` beside the notebook, `plot` or even every cell failed to compile
 - Fixed: a cell with a `getchar` of its own did not compile if it also used `scanf`, in 0.6.0
 
